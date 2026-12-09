@@ -11,8 +11,28 @@ android {
         applicationId = "com.jace.testerlauncher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 7
+        versionName = "1.6"
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    // 기본판: 자동 탭 없음 (그룹 공유·플레이 스토어용)
+    // 전체판: 녹화·재생 포함, 별도 앱(.full)으로 설치
+    flavorDimensions += "edition"
+    productFlavors {
+        create("basic") {
+            dimension = "edition"
+            buildConfigField("boolean", "HAS_TAP", "false")
+        }
+        create("full") {
+            dimension = "edition"
+            applicationIdSuffix = ".full"
+            versionNameSuffix = "-full"
+            buildConfigField("boolean", "HAS_TAP", "true")
+        }
     }
 
     // 고정된 서명 키: 새 버전 APK를 기존 앱 위에 덮어 설치할 수 있게 함

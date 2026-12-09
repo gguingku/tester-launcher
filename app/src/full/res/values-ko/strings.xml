@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">테스트앱 실행기+</string>
+    <string name="a11y_label">테스트앱 실행기+ 자동 탭</string>
+    <string name="a11y_desc">테스트앱 실행기+가 앱을 열 때, 그 앱에 녹화해 둔 탭·밀기 동작을 그대로 재생합니다. 화면 내용은 읽지 않고, 직접 녹화한 동작만 재생합니다.</string>
+</resources>

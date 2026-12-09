@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tester Launcher+</string>
+    <string name="a11y_label">Tester Launcher+ auto-tap</string>
+    <string name="a11y_desc">When Tester Launcher+ opens an app, this replays the taps and swipes you recorded for that app. It does not read screen content; it only replays your own recorded actions.</string>
+</resources>

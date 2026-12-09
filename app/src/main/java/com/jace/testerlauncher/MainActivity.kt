@@ -79,6 +79,14 @@ class MainActivity : Activity() {
     }
 
     /** 실행 시 뜨는 사용 팁 (더 이상 보지 않기 가능) */
+    private fun basicTips(): String =
+        tr("• 테스트 중인 앱마다 '설정'에서 옵트인 날짜를 넣어 두면, 며칠째인지와 14일째 되는 날을 알려 줘요.\n\n",
+            "• Set each test app's opt-in date in 'Settings' to see which day you're on and when you reach day 14.\n\n") +
+            tr("• 테스트가 끝날 때까지 앱을 지우거나 테스트에서 나가지 마세요. 중간에 나가면 개발자의 14일이 처음부터 다시 시작돼요.\n\n",
+                "• Don't uninstall or leave a test until it ends. If you leave, the developer's 14 days start over.\n\n") +
+            tr("• 열어 둔 김에 한두 번 눌러 보고, 플레이 스토어 앱 페이지에 짧은 피드백을 남겨 주면 개발자에게 가장 큰 도움이 돼요.",
+                "• While the app is open, try a feature or two, and leave short feedback on its Play Store page. That helps the developer most.")
+
     private fun showTips() {
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -88,7 +96,7 @@ class MainActivity : Activity() {
             textSize = 14f
             setTextColor(Color.parseColor("#202124"))
             setLineSpacing(0f, 1.25f)
-            text = tr("• 동작을 녹화하기 전에, 최근 앱 목록에서 그 앱을 밀어서 닫아 두세요. 그래야 첫 화면부터 녹화돼요.\n\n", "• Before recording, swipe the app away from Recent apps so the recording starts from its first screen.\n\n") +
+            text = if (!BuildConfig.HAS_TAP) basicTips() else tr("• 동작을 녹화하기 전에, 최근 앱 목록에서 그 앱을 밀어서 닫아 두세요. 그래야 첫 화면부터 녹화돼요.\n\n", "• Before recording, swipe the app away from Recent apps so the recording starts from its first screen.\n\n") +
                 tr("• 앱이 이미 켜진 채로 남아 있으면 시작 화면 대신 하던 화면이 떠서, 녹화한 동작이 엉뚱한 곳을 누를 수 있어요.\n\n", "• If the app is still open in the background, it may resume where you left off instead of the start screen, and the recorded actions could tap the wrong place.\n\n") +
                 tr("• 그럴 땐 첫 동작의 간격을 조금 늘리고, 구매 버튼 근처처럼 위험한 곳은 녹화하지 마세요. 저장 뒤엔 '미리 재생'으로 꼭 확인해 보세요.", "• If that happens, make the first delay a little longer, and don't record taps near risky spots such as purchase buttons. After saving, check it with 'Preview'.")
         })
@@ -172,14 +180,14 @@ class MainActivity : Activity() {
         if (!Settings.canDrawOverlays(this)) {
             AlertDialog.Builder(this)
                 .setTitle(tr("권한이 하나 필요해요", "One permission needed"))
-                .setMessage(tr("다른 앱을 차례로 열려면 '다른 앱 위에 표시' 권한이 필요합니다.\n\n설정에서 '테스트앱 실행기'를 허용하고 돌아오면 바로 시작해요.", "To open other apps one after another, this app needs 'Display over other apps'.\n\nAllow it for Tester Launcher in Settings, then come back and it will start."))
+                .setMessage(tr("다른 앱을 차례로 열려면 '다른 앱 위에 표시' 권한이 필요합니다.\n\n설정에서 '${getString(R.string.app_name)}'를 허용하고 돌아오면 바로 시작해요.", "To open other apps one after another, this app needs 'Display over other apps'.\n\nAllow it for ${getString(R.string.app_name)} in Settings, then come back and it will start."))
                 .setPositiveButton(tr("설정 열기", "Open settings")) { _, _ -> pendingRun = true; openOverlaySettings() }
                 .setNegativeButton(tr("취소", "Cancel"), null)
                 .show()
             return
         }
         val needTap = list.any { store.tapsOn(it) && store.gestures(it).isNotEmpty() }
-        if (needTap && TapService.instance == null) {
+        if (BuildConfig.HAS_TAP && needTap && TapService.instance == null) {
             AlertDialog.Builder(this)
                 .setTitle(tr("자동 탭이 꺼져 있어요", "Auto-tap is off"))
                 .setMessage(tr("시작 전 누를 곳을 기록한 앱이 있지만 접근성 권한이 꺼져 있어서 누르지 못해요.\n\n그대로 실행할까요?", "Some apps have recorded actions, but the accessibility service is off, so they can't be replayed.\n\nOpen the apps anyway?"))
@@ -239,7 +247,7 @@ class MainActivity : Activity() {
             .setTitle(tr("자동 탭 켜기 (접근성)", "Turn on auto-tap (accessibility)"))
             .setMessage(
                 tr("시작 버튼 등을 대신 누르려면 접근성 권한이 필요해요. 화면 내용은 읽지 않고, 기록한 위치만 눌러요.\n\n", "To tap buttons for you, this app needs an accessibility service. It doesn't read screen content; it only replays the actions you recorded.\n\n") +
-                    tr("1. '접근성 설정 열기' → 설치된 앱(또는 설치된 서비스) → '테스트앱 실행기 자동 탭' 켜기\n\n", "1. 'Open accessibility settings' → Installed apps (or Downloaded services) → turn on 'Tester Launcher auto-tap'\n\n") +
+                    tr("1. '접근성 설정 열기' → 설치된 앱(또는 설치된 서비스) → '${getString(R.string.app_name)} 자동 탭' 켜기\n\n", "1. 'Open accessibility settings' → Installed apps (or Downloaded services) → turn on '${getString(R.string.app_name)} auto-tap'\n\n") +
                     tr("2. 회색으로 막혀서 안 켜지면: '앱 정보 열기' → 오른쪽 위 ⋮ → '제한된 설정 허용' 후 1번을 다시 하세요.", "2. If it's greyed out: 'Open app info' → ⋮ at top right → 'Allow restricted settings', then repeat step 1.")
             )
             .setPositiveButton(tr("접근성 설정 열기", "Open accessibility settings")) { _, _ ->
@@ -273,7 +281,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         titleRow.addView(TextView(this).apply {
-            text = tr("테스트앱 실행기", "Tester Launcher")
+            text = getString(R.string.app_name)
             textSize = 22f
             setTextColor(Color.parseColor("#202124"))
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -295,6 +303,7 @@ class MainActivity : Activity() {
         permNotif = Button(this).apply { textSize = 12f; setOnClickListener { requestNotif() } }
         permOverlay = Button(this).apply { textSize = 12f; setOnClickListener { openOverlaySettings() } }
         permTap = Button(this).apply { textSize = 12f; setOnClickListener { showTapHelp() } }
+        if (!BuildConfig.HAS_TAP) permTap.visibility = View.GONE
         for (b in listOf(permNotif, permOverlay, permTap)) {
             permRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
@@ -554,75 +563,77 @@ class MainActivity : Activity() {
         })
         body.addView(secRow)
 
-        // 3) 녹화한 동작
-        section(tr("녹화한 동작 (실행할 때마다 그대로 재생)", "Recorded actions (replayed on every run)"))
-        val gs = store.gestures(pkg)
-        val sw = Switch(this).apply {
-            text = tr("녹화한 동작 재생", "Replay recorded actions")
-            textSize = 15f
-            isChecked = store.tapsOn(pkg)
-            setOnCheckedChangeListener { _, c ->
-                store.setTapsOn(pkg, c)
-                adapter.notifyDataSetChanged()
-                if (c && store.gestures(pkg).isEmpty()) toast(tr("'녹화 시작'으로 동작을 녹화해 주세요", "Record actions with 'Start recording'"))
+        if (BuildConfig.HAS_TAP) {
+            // 3) 녹화한 동작
+            section(tr("녹화한 동작 (실행할 때마다 그대로 재생)", "Recorded actions (replayed on every run)"))
+            val gs = store.gestures(pkg)
+            val sw = Switch(this).apply {
+                text = tr("녹화한 동작 재생", "Replay recorded actions")
+                textSize = 15f
+                isChecked = store.tapsOn(pkg)
+                setOnCheckedChangeListener { _, c ->
+                    store.setTapsOn(pkg, c)
+                    adapter.notifyDataSetChanged()
+                    if (c && store.gestures(pkg).isEmpty()) toast(tr("'녹화 시작'으로 동작을 녹화해 주세요", "Record actions with 'Start recording'"))
+                }
             }
-        }
-        body.addView(sw)
+            body.addView(sw)
 
-        val actRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        actRow.addView(smallBtn(if (gs.isEmpty()) tr("● 녹화 시작", "● Start recording") else tr("● 다시 녹화", "● Record again")) { startRecording(item) },
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (gs.isNotEmpty()) {
-            actRow.addView(smallBtn(tr("▶ 미리 재생", "▶ Preview")) { previewPlay(item) },
+            val actRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            actRow.addView(smallBtn(if (gs.isEmpty()) tr("● 녹화 시작", "● Start recording") else tr("● 다시 녹화", "● Record again")) { startRecording(item) },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        }
-        body.addView(actRow)
-
-        if (gs.isEmpty()) {
-            body.addView(line(tr("녹화된 동작 없음\n녹화 시작 → 그 앱에서 평소처럼 눌러 보기 → 종료·저장", "No recorded actions\nStart recording → use the app as usual → Stop & save"), 13f))
-        } else {
-            val recLen = store.recLength(pkg)
-            val kinds = gs.groupingBy { it.kind }.eachCount().entries.joinToString(", ") { "${it.key} ${it.value}" }
-            body.addView(line(tr("동작 ${gs.size}개 ($kinds) · 녹화 길이 ${mmss(recLen)}\n→ 이 앱에서 약 ${mmss(recLen)} 머문 뒤 다음 앱으로", "${gs.size} actions ($kinds) · length ${mmss(recLen)}\n→ Stays about ${mmss(recLen)} in this app, then moves on"), 13f))
-            val delayValues = (1..120).map { it * 500L }  // 0.5초 ~ 60초
-            gs.forEachIndexed { i, g ->
-                val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                val what = if (i == 0) tr("실행 후", "after launch") else tr("앞 동작 후", "after previous")
-                val hold = if (g.kind == tr("탭", "Tap")) "" else tr(" (${fmtSec(g.duration)} 동안)", " (for ${fmtSec(g.duration)})")
-                r.addView(line("${i + 1}. ${g.kind}$hold · $what ${fmtSec(g.delay)}", 13f),
+            if (gs.isNotEmpty()) {
+                actRow.addView(smallBtn(tr("▶ 미리 재생", "▶ Preview")) { previewPlay(item) },
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                r.addView(smallBtn(tr("간격", "Delay")) {
-                    pickValue(tr("${i + 1}번 동작 전에 기다릴 시간", "Wait before action ${i + 1}"), delayValues.map { fmtSec(it) },
-                        delayValues.indexOfFirst { it >= g.delay }.let { if (it < 0) delayValues.size - 1 else it }) { idx ->
-                        val list = store.gestures(pkg).toMutableList()
-                        if (i < list.size) {
-                            val diff = delayValues[idx] - list[i].delay
-                            list[i] = list[i].copy(delay = delayValues[idx])
-                            store.setGestures(pkg, list)
-                            store.setRecLength(pkg, (store.recLength(pkg) + diff).coerceAtLeast(0L))
+            }
+            body.addView(actRow)
+
+            if (gs.isEmpty()) {
+                body.addView(line(tr("녹화된 동작 없음\n녹화 시작 → 그 앱에서 평소처럼 눌러 보기 → 종료·저장", "No recorded actions\nStart recording → use the app as usual → Stop & save"), 13f))
+            } else {
+                val recLen = store.recLength(pkg)
+                val kinds = gs.groupingBy { it.kind }.eachCount().entries.joinToString(", ") { "${it.key} ${it.value}" }
+                body.addView(line(tr("동작 ${gs.size}개 ($kinds) · 녹화 길이 ${mmss(recLen)}\n→ 이 앱에서 약 ${mmss(recLen)} 머문 뒤 다음 앱으로", "${gs.size} actions ($kinds) · length ${mmss(recLen)}\n→ Stays about ${mmss(recLen)} in this app, then moves on"), 13f))
+                val delayValues = (1..120).map { it * 500L }  // 0.5초 ~ 60초
+                gs.forEachIndexed { i, g ->
+                    val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                    val what = if (i == 0) tr("실행 후", "after launch") else tr("앞 동작 후", "after previous")
+                    val hold = if (g.kind == tr("탭", "Tap")) "" else tr(" (${fmtSec(g.duration)} 동안)", " (for ${fmtSec(g.duration)})")
+                    r.addView(line("${i + 1}. ${g.kind}$hold · $what ${fmtSec(g.delay)}", 13f),
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    r.addView(smallBtn(tr("간격", "Delay")) {
+                        pickValue(tr("${i + 1}번 동작 전에 기다릴 시간", "Wait before action ${i + 1}"), delayValues.map { fmtSec(it) },
+                            delayValues.indexOfFirst { it >= g.delay }.let { if (it < 0) delayValues.size - 1 else it }) { idx ->
+                            val list = store.gestures(pkg).toMutableList()
+                            if (i < list.size) {
+                                val diff = delayValues[idx] - list[i].delay
+                                list[i] = list[i].copy(delay = delayValues[idx])
+                                store.setGestures(pkg, list)
+                                store.setRecLength(pkg, (store.recLength(pkg) + diff).coerceAtLeast(0L))
+                            }
+                            reopen()
                         }
+                    })
+                    r.addView(smallBtn(tr("삭제", "Delete")) {
+                        val list = store.gestures(pkg).toMutableList()
+                        if (i < list.size) list.removeAt(i)
+                        store.setGestures(pkg, list)
+                        if (list.isEmpty()) store.setTapsOn(pkg, false)
+                        adapter.notifyDataSetChanged()
                         reopen()
-                    }
-                })
-                r.addView(smallBtn(tr("삭제", "Delete")) {
-                    val list = store.gestures(pkg).toMutableList()
-                    if (i < list.size) list.removeAt(i)
-                    store.setGestures(pkg, list)
-                    if (list.isEmpty()) store.setTapsOn(pkg, false)
+                    })
+                    body.addView(r)
+                }
+                body.addView(smallBtn(tr("전부 지우기", "Clear all")) {
+                    store.setGestures(pkg, emptyList())
+                    store.setRecLength(pkg, 0L)
+                    store.setTapsOn(pkg, false)
                     adapter.notifyDataSetChanged()
                     reopen()
                 })
-                body.addView(r)
             }
-            body.addView(smallBtn(tr("전부 지우기", "Clear all")) {
-                store.setGestures(pkg, emptyList())
-                store.setRecLength(pkg, 0L)
-                store.setTapsOn(pkg, false)
-                adapter.notifyDataSetChanged()
-                reopen()
-            })
+            body.addView(line(tr("녹화 전에 최근 앱 목록에서 이 앱을 밀어서 닫아 두면 첫 화면부터 녹화돼요.", "Swipe this app away from Recent apps before recording so it starts from the first screen."), 12f))
         }
-        body.addView(line(tr("녹화 전에 최근 앱 목록에서 이 앱을 밀어서 닫아 두면 첫 화면부터 녹화돼요.", "Swipe this app away from Recent apps before recording so it starts from the first screen."), 12f))
 
         val scroll = ScrollView(this).apply { addView(body) }
         openDialog = AlertDialog.Builder(this)
@@ -761,7 +772,7 @@ class MainActivity : Activity() {
             sub.setTextColor(Color.parseColor(if (last == Store.today()) "#188038" else "#5F6368"))
 
             val checked = item.pkg in sel
-            val recOn = store.tapsOn(item.pkg) && store.gestures(item.pkg).isNotEmpty()
+            val recOn = BuildConfig.HAS_TAP && store.tapsOn(item.pkg) && store.gestures(item.pkg).isNotEmpty()
             set.text = (if (recOn) tr("녹화 ${mmss(store.recLength(item.pkg))}", "Rec ${mmss(store.recLength(item.pkg))}") else tr("${store.seconds(item.pkg)}초", "${store.seconds(item.pkg)}s")) + tr("\n설정", "\nSettings")
             set.visibility = if (checked) View.VISIBLE else View.INVISIBLE
             set.setOnClickListener { showAppSettings(item) }

@@ -24,18 +24,24 @@ jobs:
       - name: Build
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk TesterLauncher.apk
+          ./gradlew assembleBasicDebug assembleFullDebug --no-daemon
+          cp app/build/outputs/apk/basic/debug/app-basic-debug.apk TesterLauncher.apk
+          cp app/build/outputs/apk/full/debug/app-full-debug.apk TesterLauncher-full.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: TesterLauncher
-          path: TesterLauncher.apk
+          path: |
+            TesterLauncher.apk
+            TesterLauncher-full.apk
 
       # 폰에서 바로 받을 수 있게 Releases에 최신 APK 올리기
+      # TesterLauncher.apk = 기본판(그룹 공유용), TesterLauncher-full.apk = 전체판(녹화·재생)
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
           name: 최신 APK
-          files: TesterLauncher.apk
+          files: |
+            TesterLauncher.apk
+            TesterLauncher-full.apk
           make_latest: true
