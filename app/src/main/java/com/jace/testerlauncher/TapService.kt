@@ -20,19 +20,26 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.util.Locale
 
 /**
- * 접근성 서비스: 다른 앱 화면을 대신 눌러 주고, 누를 위치를 기록한다.
+ * 접근성 서비스: 녹화한 손가락 동작(탭·밀기·길게 누르기)을 기록하고 재생한다.
  * 화면 내용은 읽지 않는다 (canRetrieveWindowContent = false).
  */
 class TapService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var wm: WindowManager
 
-    // 기록 상태
+    // 녹화 상태
     private var recPkg: String? = null
-    private val recTaps = ArrayList<Store.Tap>()
-    private var lastTime = 0L
+    private var recLabel = ""
+    private val recGest = ArrayList<Store.Gesture>()
+    private var recStart = 0L
+    private var lastEnd = 0L
+    private var downTime = 0L
+    private var lastMoveT = 0L
+    private val curPts = ArrayList<Pair<Float, Float>>()
+
     private var capture: View? = null
     private var captureLp: WindowManager.LayoutParams? = null
     private var bar: View? = null
@@ -59,35 +66,47 @@ class TapService : AccessibilityService() {
         super.onDestroy()
     }
 
-    /** 화면 좌표(px)를 한 번 누른다 */
-    fun tap(x: Float, y: Float, done: (() -> Unit)? = null) {
-        val path = Path().apply { moveTo(x, y) }
-        val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
-            .build()
-        val ok = dispatchGesture(g, object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) { done?.invoke() }
-            override fun onCancelled(gestureDescription: GestureDescription?) { done?.invoke() }
-        }, null)
-        if (!ok) done?.invoke()
+    // ---------- 재생 ----------
+
+    /** 녹화한 동작 하나를 그대로 재생 */
+    fun play(g: Store.Gesture, done: (() -> Unit)? = null) {
+        try {
+            val (sw, sh) = screenSize(this)
+            fun px(v: Float, max: Float) = (v * max).coerceIn(0f, max - 1f)
+            val path = Path()
+            g.pts.forEachIndexed { i, (x, y) ->
+                if (i == 0) path.moveTo(px(x, sw), px(y, sh)) else path.lineTo(px(x, sw), px(y, sh))
+            }
+            if (g.pts.size == 1) path.lineTo(px(g.pts[0].first, sw), px(g.pts[0].second, sh))
+            val dur = g.duration.coerceIn(1L, GestureDescription.getMaxGestureDuration())
+            val gd = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0, dur))
+                .build()
+            val ok = dispatchGesture(gd, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) { done?.invoke() }
+                override fun onCancelled(gestureDescription: GestureDescription?) { done?.invoke() }
+            }, null)
+            if (!ok) done?.invoke()
+        } catch (_: Exception) {
+            done?.invoke()
+        }
     }
 
-    // ---------- 기록 ----------
+    // ---------- 녹화 ----------
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     fun startRecording(pkg: String, label: String) {
         removeViews()
         recPkg = pkg
-        recTaps.clear()
-        lastTime = SystemClock.uptimeMillis()
+        recLabel = label
+        recGest.clear()
+        recStart = SystemClock.uptimeMillis()
+        lastEnd = recStart
 
         val cap = View(this).apply {
-            setBackgroundColor(Color.argb(28, 26, 115, 232))
-            setOnTouchListener { _, e ->
-                if (e.actionMasked == MotionEvent.ACTION_UP) onRecordTap(e.rawX, e.rawY)
-                true
-            }
+            setBackgroundColor(Color.argb(22, 220, 50, 50))
+            setOnTouchListener { _, e -> onCaptureTouch(e); true }
         }
         val clp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -104,7 +123,7 @@ class TapService : AccessibilityService() {
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(10), dp(10), dp(8))
+            setPadding(dp(14), dp(8), dp(8), dp(6))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#F0202124"))
                 cornerRadius = dp(16).toFloat()
@@ -119,9 +138,9 @@ class TapService : AccessibilityService() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
         }
-        btns.addView(barButton("되돌리기") { undoLast() })
-        btns.addView(barButton("취소") { cancelRecording(); backToApp(null, 0) })
-        btns.addView(barButton("완료") { finishRecording() })
+        btns.addView(barButton("되돌리기", "#8AB4F8") { undoLast() })
+        btns.addView(barButton("취소", "#8AB4F8") { cancelRecording(); backToApp(null, 0) })
+        btns.addView(barButton("■ 종료·저장", "#F28B82") { finishRecording() })
         box.addView(btns)
         val blp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -130,8 +149,25 @@ class TapService : AccessibilityService() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(12)
             y = dp(36)
+        }
+        // 글자 부분을 끌면 막대를 옮길 수 있게
+        var sx = 0f
+        var sy = 0f
+        var ox = 0
+        var oy = 0
+        t.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = blp.x; oy = blp.y }
+                MotionEvent.ACTION_MOVE -> {
+                    blp.x = ox + (e.rawX - sx).toInt()
+                    blp.y = oy + (e.rawY - sy).toInt()
+                    try { wm.updateViewLayout(box, blp) } catch (_: Exception) {}
+                }
+            }
+            true
         }
 
         try {
@@ -145,25 +181,26 @@ class TapService : AccessibilityService() {
             removeViews()
             return
         }
-        recLabel = label
         updateBar()
     }
 
-    private var recLabel = ""
-
-    private fun barButton(text: String, onClick: () -> Unit) = TextView(this).apply {
+    private fun barButton(text: String, color: String, onClick: () -> Unit) = TextView(this).apply {
         this.text = text
-        setTextColor(Color.parseColor("#8AB4F8"))
+        setTextColor(Color.parseColor(color))
         textSize = 14f
-        setPadding(dp(14), dp(8), dp(6), dp(4))
+        setPadding(dp(12), dp(8), dp(6), dp(4))
         setOnClickListener { onClick() }
     }
 
+    private fun mmss(ms: Long): String {
+        val s = ms / 1000
+        return String.format(Locale.KOREA, "%d:%02d", s / 60, s % 60)
+    }
+
     private fun updateBar() {
-        val elapsed = (SystemClock.uptimeMillis() - lastTime) / 1000
-        barText?.text = "● 기록 중 · $recLabel\n" +
-            (if (recTaps.isEmpty()) "시작 화면이 뜨면 눌러야 할 곳을 차례로 누르세요"
-            else "${recTaps.size}번 눌렀어요 · 마지막 후 ${elapsed}초")
+        val elapsed = SystemClock.uptimeMillis() - recStart
+        barText?.text = "● 녹화 ${mmss(elapsed)} · 동작 ${recGest.size}개 · $recLabel\n" +
+            "평소처럼 눌러 보고 끝나면 종료 (이 글자를 끌면 막대 이동)"
         if (capture != null) {
             handler.removeCallbacks(barTick)
             handler.postDelayed(barTick, 1000)
@@ -172,37 +209,82 @@ class TapService : AccessibilityService() {
 
     private val barTick = Runnable { updateBar() }
 
-    private fun onRecordTap(x: Float, y: Float) {
-        val now = SystemClock.uptimeMillis()
+    private fun addPt(x: Float, y: Float) {
         val (sw, sh) = screenSize(this)
-        recTaps.add(Store.Tap(x / sw, y / sh, now - lastTime))
-        lastTime = now
+        curPts.add(Pair((x / sw).coerceIn(0f, 1f), (y / sh).coerceIn(0f, 1f)))
+    }
+
+    private fun onCaptureTouch(e: MotionEvent) {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downTime = SystemClock.uptimeMillis()
+                lastMoveT = downTime
+                curPts.clear()
+                addPt(e.rawX, e.rawY)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val now = SystemClock.uptimeMillis()
+                if (now - lastMoveT >= 16 && curPts.size < 200) {
+                    addPt(e.rawX, e.rawY)
+                    lastMoveT = now
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                addPt(e.rawX, e.rawY)
+                onGestureDone()
+            }
+            MotionEvent.ACTION_CANCEL -> curPts.clear()
+        }
+    }
+
+    private fun onGestureDone() {
+        if (curPts.isEmpty()) return
+        val up = SystemClock.uptimeMillis()
+        val (x0, y0) = curPts.first()
+        val moved = curPts.any { (x, y) -> Math.abs(x - x0) > 0.015f || Math.abs(y - y0) > 0.015f }
+        val pts: List<Pair<Float, Float>> = if (!moved) listOf(Pair(x0, y0)) else {
+            // 점이 너무 많으면 줄인다 (최대 약 40개)
+            val step = maxOf(1, curPts.size / 40)
+            val s = curPts.filterIndexed { i, _ -> i % step == 0 }.toMutableList()
+            if (s.last() != curPts.last()) s.add(curPts.last())
+            s
+        }
+        val g = Store.Gesture(
+            delay = (downTime - lastEnd).coerceAtLeast(0L),
+            duration = (up - downTime).coerceAtLeast(50L),
+            pts = pts
+        )
+        recGest.add(g)
+        lastEnd = up
+        curPts.clear()
         updateBar()
-        // 누른 것을 실제 앱에도 전달: 기록 창을 잠깐 통과시키고 대신 누른다
+
+        // 녹화한 동작을 실제 앱에도 전달: 녹화 창을 잠깐 통과시키고 대신 재생
         val c = capture ?: return
         val lp = captureLp ?: return
         lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         try { wm.updateViewLayout(c, lp) } catch (_: Exception) {}
-        tap(x, y) {
+        play(g) {
             handler.postDelayed({
                 val c2 = capture ?: return@postDelayed
                 lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
                 try { wm.updateViewLayout(c2, lp) } catch (_: Exception) {}
-            }, 150)
+            }, 120)
         }
     }
 
     private fun undoLast() {
-        if (recTaps.isNotEmpty()) recTaps.removeAt(recTaps.size - 1)
+        if (recGest.isNotEmpty()) recGest.removeAt(recGest.size - 1)
         updateBar()
     }
 
     private fun finishRecording() {
         val pkg = recPkg ?: return
         val store = Store(this)
-        store.setTaps(pkg, ArrayList(recTaps))
-        store.setTapsOn(pkg, recTaps.isNotEmpty())
-        val n = recTaps.size
+        store.setGestures(pkg, ArrayList(recGest))
+        store.setRecLength(pkg, SystemClock.uptimeMillis() - recStart)
+        store.setTapsOn(pkg, recGest.isNotEmpty())
+        val n = recGest.size
         removeViews()
         recPkg = null
         backToApp(pkg, n)

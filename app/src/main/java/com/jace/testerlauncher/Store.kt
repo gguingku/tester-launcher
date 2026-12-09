@@ -24,8 +24,19 @@ class Store(ctx: Context) {
     fun firstRun(pkg: String): String? = p.getString("first_$pkg", null)
     fun runDays(pkg: String): Int = p.getInt("days_$pkg", 0)
 
-    /** 처음 실행한 날을 1일째로 센 오늘 날짜 번호. 기록 없으면 null */
-    fun dayNumber(pkg: String): Int? = firstRun(pkg)?.let {
+    /** 구글 비공개 테스트 옵트인 날짜 (yyyy-MM-dd) */
+    fun optinDate(pkg: String): String? = p.getString("optin_$pkg", null)
+    fun setOptinDate(pkg: String, d: String?) {
+        if (d == null) p.edit().remove("optin_$pkg").apply() else p.edit().putString("optin_$pkg", d).apply()
+    }
+
+    /** 14일째가 되는 날 (옵트인 날짜 기준) */
+    fun day14(pkg: String): LocalDate? = optinDate(pkg)?.let {
+        try { LocalDate.parse(it).plusDays(13) } catch (_: Exception) { null }
+    }
+
+    /** 옵트인 날짜(없으면 첫 실행일)를 1일째로 센 오늘 날짜 번호. 둘 다 없으면 null */
+    fun dayNumber(pkg: String): Int? = (optinDate(pkg) ?: firstRun(pkg))?.let {
         try {
             ChronoUnit.DAYS.between(LocalDate.parse(it), LocalDate.now()).toInt() + 1
         } catch (_: Exception) { null }
@@ -62,6 +73,49 @@ class Store(ctx: Context) {
     fun setTaps(pkg: String, list: List<Tap>) {
         p.edit().putString("taps_$pkg", list.joinToString(";") { "${it.x},${it.y},${it.delay}" }).apply()
     }
+
+    /**
+     * 녹화한 동작 하나. delay = 앞 동작이 끝난 뒤(첫 동작은 앱 실행 후) 기다린 ms,
+     * duration = 손가락을 대고 있던 ms, pts = 지나간 위치들(화면 비율 0~1)
+     */
+    data class Gesture(val delay: Long, val duration: Long, val pts: List<Pair<Float, Float>>) {
+        val kind: String
+            get() {
+                val (x0, y0) = pts.first()
+                val far = pts.any { (x, y) -> Math.abs(x - x0) > 0.03f || Math.abs(y - y0) > 0.03f }
+                return when {
+                    far -> "밀기"
+                    duration >= 500 -> "길게 누르기"
+                    else -> "탭"
+                }
+            }
+    }
+
+    fun gestures(pkg: String): List<Gesture> {
+        val s = p.getString("gest_$pkg", null)
+            ?: return taps(pkg).map { Gesture(it.delay, 60, listOf(Pair(it.x, it.y))) }
+        if (s.isBlank()) return emptyList()
+        return s.split(";").mapNotNull { g ->
+            val a = g.split("|")
+            if (a.size != 3) null else try {
+                val pts = a[2].split(",").map {
+                    val xy = it.split(":")
+                    Pair(xy[0].toFloat(), xy[1].toFloat())
+                }
+                if (pts.isEmpty()) null else Gesture(a[0].toLong(), a[1].toLong(), pts)
+            } catch (_: Exception) { null }
+        }
+    }
+
+    fun setGestures(pkg: String, list: List<Gesture>) {
+        p.edit().putString("gest_$pkg", list.joinToString(";") { g ->
+            "${g.delay}|${g.duration}|" + g.pts.joinToString(",") { "${it.first}:${it.second}" }
+        }).apply()
+    }
+
+    /** 녹화 시작부터 종료까지 걸린 시간(ms) = 그 앱에 머무를 시간 */
+    fun recLength(pkg: String): Long = p.getLong("reclen_$pkg", 0L)
+    fun setRecLength(pkg: String, ms: Long) { p.edit().putLong("reclen_$pkg", ms).apply() }
 
     // ---------- 전체 ----------
 

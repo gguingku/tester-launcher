@@ -73,6 +73,7 @@ class LauncherService : Service() {
             return START_NOT_STICKY
         }
         queue = pkgs
+        preview = intent?.getBooleanExtra(EXTRA_PREVIEW, false) ?: false
         index = -1
         opened = 0
         running = true
@@ -101,6 +102,8 @@ class LauncherService : Service() {
     }
 
     private var tapWarning = false
+    /** 미리 재생: 실행 기록을 남기지 않음 */
+    private var preview = false
 
     private fun next() {
         handler.removeCallbacks(tick)
@@ -113,27 +116,26 @@ class LauncherService : Service() {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             try {
                 startActivity(launch)
-                store.markRun(pkg)
+                if (!preview) store.markRun(pkg)
                 opened++
             } catch (_: Exception) {
                 continue
             }
-            // 시작 전 누르기: 기록한 간격대로 예약
+            // 녹화한 동작을 같은 간격으로 재생 예약
             var acc = 0L
             tapWarning = false
             if (store.tapsOn(pkg)) {
-                val taps = store.taps(pkg)
-                if (taps.isNotEmpty() && TapService.instance == null) tapWarning = true
-                val (sw, sh) = TapService.screenSize(this)
-                for (t in taps) {
-                    acc += t.delay
-                    handler.postAtTime(
-                        { TapService.instance?.tap(t.x * sw, t.y * sh) },
-                        TAP_TOKEN, SystemClock.uptimeMillis() + acc
-                    )
+                val gs = store.gestures(pkg)
+                if (gs.isNotEmpty() && TapService.instance == null) tapWarning = true
+                val start = SystemClock.uptimeMillis()
+                for (g in gs) {
+                    acc += g.delay
+                    handler.postAtTime({ TapService.instance?.play(g) }, TAP_TOKEN, start + acc)
+                    acc += g.duration
                 }
+                acc = maxOf(acc, store.recLength(pkg))
             }
-            remaining = maxOf(store.seconds(pkg), ((acc + 999) / 1000).toInt() + 5)
+            remaining = maxOf(store.seconds(pkg), ((acc + 999) / 1000).toInt() + 3)
             updateText()
             handler.postDelayed(tick, 1000)
             return
@@ -155,15 +157,14 @@ class LauncherService : Service() {
         handler.removeCallbacks(tick)
         handler.removeCallbacksAndMessages(TAP_TOKEN)
         if (running) {
-            if (!stopped) store.lastAllRun = Store.today()
+            if (!stopped && !preview) store.lastAllRun = Store.today()
             // 카운트다운 창이 떠 있는 동안 이 앱 화면으로 돌아온다
             try {
-                startActivity(
-                    Intent(this, MainActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                        .putExtra(MainActivity.EXTRA_DONE, opened)
-                        .putExtra(MainActivity.EXTRA_STOPPED, stopped)
-                )
+                val back = Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                if (preview) back.putExtra(MainActivity.EXTRA_PREVIEW_PKG, queue.firstOrNull())
+                else back.putExtra(MainActivity.EXTRA_DONE, opened).putExtra(MainActivity.EXTRA_STOPPED, stopped)
+                startActivity(back)
             } catch (_: Exception) {
             }
         }
@@ -234,6 +235,7 @@ class LauncherService : Service() {
 
     companion object {
         const val EXTRA_PACKAGES = "packages"
+        const val EXTRA_PREVIEW = "preview"
         const val ACTION_STOP = "com.jace.testerlauncher.STOP"
         const val ACTION_SKIP = "com.jace.testerlauncher.SKIP"
         private val TAP_TOKEN = Any()
