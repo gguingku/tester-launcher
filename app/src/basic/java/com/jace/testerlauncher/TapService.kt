@@ -18,6 +18,8 @@ class TapService private constructor() {
         onFinish: ((Boolean) -> Unit)? = null
     ) { onFinish?.invoke(false) }
 
+    fun abortRecording() {}
+
     companion object {
         val instance: TapService? = null
 

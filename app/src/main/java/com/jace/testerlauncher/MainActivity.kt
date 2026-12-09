@@ -129,6 +129,43 @@ class MainActivity : Activity() {
             pendingRun = false
             startRun()
         }
+        // 자동 실행 중에 이 화면을 열면: 바로 일시정지하고 정지/계속을 묻는다
+        if (LauncherService.active) {
+            sendToRunner(LauncherService.ACTION_PAUSE)
+            showRunningDialog()
+        }
+    }
+
+    private var runningDialog: AlertDialog? = null
+
+    private fun sendToRunner(action: String, bringBack: Boolean = true) {
+        try {
+            startService(
+                Intent(this, LauncherService::class.java)
+                    .setAction(action)
+                    .putExtra(LauncherService.EXTRA_BRING_BACK, bringBack)
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopRunner() {
+        runningDialog?.dismiss()
+        sendToRunner(LauncherService.ACTION_STOP, bringBack = false)
+        toast(tr("자동 실행을 정지했어요", "Stopped"))
+        runBtn.postDelayed({ refreshHeader() }, 300)
+    }
+
+    private fun showRunningDialog() {
+        if (runningDialog?.isShowing == true) return
+        runningDialog = AlertDialog.Builder(this)
+            .setTitle(tr("자동 실행 일시정지", "Auto-run paused"))
+            .setMessage(tr("실행기 화면을 열어서 잠시 멈췄어요.\n정지할까요, 다음 앱부터 계속할까요?",
+                "Paused because you opened the launcher.\nStop, or continue from the next app?"))
+            .setCancelable(false)
+            .setPositiveButton(tr("■ 정지", "■ Stop")) { _, _ -> stopRunner() }
+            .setNegativeButton(tr("계속 실행", "Continue")) { _, _ -> sendToRunner(LauncherService.ACTION_RESUME) }
+            .show()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -350,7 +387,7 @@ class MainActivity : Activity() {
                 setColor(Color.parseColor("#1A73E8"))
                 cornerRadius = dp(10).toFloat()
             }
-            setOnClickListener { startRun() }
+            setOnClickListener { if (LauncherService.active) stopRunner() else startRun() }
         }
         root.addView(runBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply {
             topMargin = dp(8); bottomMargin = dp(8)
@@ -434,7 +471,13 @@ class MainActivity : Activity() {
         timeBtn.text = if (L.ko) String.format(Locale.KOREA, "%s %d:%02d", ampm, h12, m) else String.format(Locale.ENGLISH, "%d:%02d %s", h12, m, ampm)
         timeBtn.isEnabled = store.alarmEnabled
 
-        runBtn.text = tr("지금 순서대로 실행 (${sel.size}개)", "Open all now (${sel.size})")
+        if (LauncherService.active) {
+            runBtn.text = tr("■ 자동 실행 정지", "■ Stop auto-run")
+            (runBtn.background as? GradientDrawable)?.setColor(Color.parseColor("#D93025"))
+        } else {
+            runBtn.text = tr("지금 순서대로 실행 (${sel.size}개)", "Open all now (${sel.size})")
+            (runBtn.background as? GradientDrawable)?.setColor(Color.parseColor("#1A73E8"))
+        }
 
         val today = if (store.lastAllRun == Store.today()) tr("오늘 실행 완료 ✓", "Done today ✓") else tr("오늘 아직 실행 안 함", "Not run today")
         val next = if (store.alarmEnabled)

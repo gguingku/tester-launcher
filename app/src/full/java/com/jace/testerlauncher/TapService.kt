@@ -309,6 +309,11 @@ class TapService : AccessibilityService() {
         if (cb != null) cb(true) else backToApp(pkg, n)
     }
 
+    /** 자동 실행을 정지할 때 진행 중인 녹화도 바로 닫는다 (저장 안 함) */
+    fun abortRecording() {
+        cancelRecording()
+    }
+
     private fun cancelRecording() {
         removeViews()
         recPkg = null
