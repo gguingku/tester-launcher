@@ -21,6 +21,11 @@ class Store(ctx: Context) {
         get() = p.getString("last_all", null)
         set(v) { p.edit().putString("last_all", v).apply() }
 
+    /** true = 최신 설치순, false = 이름순 */
+    var sortRecent: Boolean
+        get() = p.getBoolean("sort_recent", true)
+        set(v) { p.edit().putBoolean("sort_recent", v).apply() }
+
     var alarmEnabled: Boolean
         get() = p.getBoolean("alarm_on", true)
         set(v) { p.edit().putBoolean("alarm_on", v).apply() }

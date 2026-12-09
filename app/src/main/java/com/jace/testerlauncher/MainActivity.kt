@@ -36,7 +36,7 @@ import java.util.Locale
 
 class MainActivity : Activity() {
 
-    data class AppItem(val pkg: String, val label: String, val info: ResolveInfo)
+    data class AppItem(val pkg: String, val label: String, val info: ResolveInfo, val installed: Long)
 
     private lateinit var store: Store
     private val sel = HashSet<String>()
@@ -52,6 +52,12 @@ class MainActivity : Activity() {
     private lateinit var runBtn: Button
     private lateinit var search: EditText
     private lateinit var onlySelected: CheckBox
+    private lateinit var sortBtn: Button
+    private val dateFmt = java.text.SimpleDateFormat("M/d", Locale.KOREA)
+
+    private fun updateSortText() {
+        sortBtn.text = if (store.sortRecent) "최신 설치순 ▾" else "이름순 ▾"
+    }
 
     private var pendingRun = false
 
@@ -237,12 +243,32 @@ class MainActivity : Activity() {
         }
         root.addView(search)
 
+        val filterRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         onlySelected = CheckBox(this).apply {
-            text = "체크한 앱만 보기   (줄 누르면 체크 · 오른쪽 초 누르면 시간 변경)"
-            textSize = 12f
+            text = "체크한 앱만 보기"
+            textSize = 13f
             setOnCheckedChangeListener { _, _ -> applyFilter() }
         }
-        root.addView(onlySelected)
+        sortBtn = Button(this).apply {
+            textSize = 13f
+            setOnClickListener {
+                store.sortRecent = !store.sortRecent
+                updateSortText()
+                applyFilter()
+            }
+        }
+        updateSortText()
+        filterRow.addView(onlySelected, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        filterRow.addView(sortBtn)
+        root.addView(filterRow)
+        root.addView(TextView(this).apply {
+            text = "줄을 누르면 체크 · 오른쪽 초를 누르면 시간 변경"
+            textSize = 11f
+            setPadding(0, 0, 0, dp(4))
+        })
 
         val list = ListView(this)
         adapter = AppAdapter()
@@ -327,7 +353,11 @@ class MainActivity : Activity() {
             val items = ris
                 .filter { it.activityInfo.packageName != packageName }
                 .distinctBy { it.activityInfo.packageName }
-                .map { AppItem(it.activityInfo.packageName, it.loadLabel(pm).toString(), it) }
+                .map {
+                    val pkg = it.activityInfo.packageName
+                    val installed = try { pm.getPackageInfo(pkg, 0).firstInstallTime } catch (_: Exception) { 0L }
+                    AppItem(pkg, it.loadLabel(pm).toString(), it, installed)
+                }
             runOnUiThread {
                 all = items
                 applyFilter()
@@ -337,9 +367,13 @@ class MainActivity : Activity() {
 
     private fun applyFilter() {
         val q = search.text.toString().trim().lowercase()
-        shown = all
+        val filtered = all
             .filter { (!onlySelected.isChecked || it.pkg in sel) && (q.isEmpty() || it.label.lowercase().contains(q)) }
-            .sortedWith(compareByDescending<AppItem> { it.pkg in sel }.thenBy { it.label.lowercase() })
+        shown = if (store.sortRecent) {
+            filtered.sortedByDescending { it.installed }
+        } else {
+            filtered.sortedWith(compareByDescending<AppItem> { it.pkg in sel }.thenBy { it.label.lowercase() })
+        }
         adapter.notifyDataSetChanged()
     }
 
@@ -389,11 +423,13 @@ class MainActivity : Activity() {
             icon.setImageDrawable(icons.getOrPut(item.pkg) { item.info.loadIcon(packageManager) })
             name.text = item.label
             val last = store.lastRun(item.pkg)
-            sub.text = when {
+            val runText = when {
                 last == null -> "실행 기록 없음"
                 last == Store.today() -> "오늘 실행함 ✓"
-                else -> "마지막 실행 " + last.substring(5).replace('-', '/')
+                else -> "마지막 실행 " + last.substring(5).replace('-', '/').trimStart('0')
             }
+            val inst = if (item.installed > 0) "설치 " + dateFmt.format(java.util.Date(item.installed)) + " · " else ""
+            sub.text = inst + runText
             sub.setTextColor(Color.parseColor(if (last == Store.today()) "#188038" else "#5F6368"))
             val checked = item.pkg in sel
             sec.text = "${store.seconds(item.pkg)}초"
