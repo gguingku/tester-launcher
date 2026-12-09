@@ -338,6 +338,13 @@ class MainActivity : Activity() {
             setTextColor(Color.parseColor("#202124"))
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         titleRow.addView(TextView(this).apply {
+            text = tr("출석 보고", "Check-in")
+            textSize = 13f
+            setTextColor(Color.parseColor("#1A73E8"))
+            setPadding(dp(10), dp(6), 0, dp(6))
+            setOnClickListener { showReportSettings() }
+        })
+        titleRow.addView(TextView(this).apply {
             text = tr("사용 팁", "Tips")
             textSize = 13f
             setTextColor(Color.parseColor("#1A73E8"))
@@ -483,7 +490,79 @@ class MainActivity : Activity() {
         val next = if (store.alarmEnabled)
             tr("다음 알림 ", "Next reminder ") + Scheduler.nextTime(store).format(DateTimeFormatter.ofPattern(tr("M/d a h:mm", "M/d h:mm a"), L.loc))
         else tr("매일 알림 꺼짐", "Daily reminder off")
-        statusText.text = "$today  ·  $next"
+        val report = if (Reporter.enabled(store)) tr("  ·  출석 보고 켜짐", "  ·  Check-in on") else ""
+        statusText.text = "$today  ·  $next$report"
+    }
+
+    /** 출석 보고 설정: 그룹 서버 주소와 이름을 넣으면, 테스트 앱을 열 때마다 그룹 출석표에 기록된다 */
+    private fun showReportSettings() {
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), 0)
+        }
+        body.addView(TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.parseColor("#5F6368"))
+            setLineSpacing(0f, 1.2f)
+            text = tr(
+                "켜 두면 이 실행기로 테스트 앱을 열 때마다 그룹 출석표에 '누가 · 언제 · 어떤 앱을 열었는지'가 기록돼요. 그룹 운영자에게 받은 서버 주소와 그룹에서 쓰는 이름을 넣어 주세요.\n\n보내는 정보: 이름, 기기 모델, 안드로이드 버전, 연 앱 이름, 무작위 기기 ID",
+                "When on, each test app you open with this launcher is logged to your group's check-in sheet (who, when, which app). Enter the server address from your group organizer and the name you use in the group.\n\nSent: name, device model, Android version, the app opened, a random device ID"
+            )
+        })
+        val nameEdit = EditText(this).apply {
+            hint = tr("그룹에서 쓰는 이름 (예: 제이스)", "Your name in the group")
+            isSingleLine = true
+            setText(store.reportName)
+        }
+        val urlEdit = EditText(this).apply {
+            hint = tr("서버 주소 (https://script.google.com/…/exec)", "Server address (https://script.google.com/…/exec)")
+            isSingleLine = true
+            textSize = 13f
+            setText(store.reportUrl)
+        }
+        val onSwitch = Switch(this).apply {
+            text = tr("출석 보고 켜기", "Turn on check-in")
+            textSize = 15f
+            isChecked = store.reportOn
+            setPadding(0, dp(10), 0, dp(4))
+        }
+        body.addView(nameEdit)
+        body.addView(urlEdit)
+        body.addView(onSwitch)
+
+        val d = AlertDialog.Builder(this)
+            .setTitle(tr("출석 보고", "Check-in"))
+            .setView(body)
+            .setPositiveButton(tr("저장", "Save"), null)
+            .setNeutralButton(tr("연결 확인", "Test"), null)
+            .setNegativeButton(tr("취소", "Cancel"), null)
+            .show()
+
+        fun valid(): Boolean {
+            val u = urlEdit.text.toString().trim()
+            if (!u.startsWith("https://")) { toast(tr("서버 주소는 https:// 로 시작해야 해요", "The address must start with https://")); return false }
+            if (nameEdit.text.toString().isBlank()) { toast(tr("이름을 넣어 주세요", "Enter your name")); return false }
+            return true
+        }
+
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (onSwitch.isChecked && !valid()) return@setOnClickListener
+            store.reportName = nameEdit.text.toString()
+            store.reportUrl = urlEdit.text.toString()
+            store.reportOn = onSwitch.isChecked
+            refreshHeader()
+            d.dismiss()
+        }
+        d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            if (!valid()) return@setOnClickListener
+            toast(tr("확인 중…", "Checking…"))
+            Reporter.test(this, urlEdit.text.toString(), nameEdit.text.toString(), store) { ok ->
+                runOnUiThread {
+                    toast(if (ok) tr("연결됐어요 ✓ 그룹 출석표에 이름이 보이면 성공이에요", "Connected ✓")
+                          else tr("연결 실패: 주소를 다시 확인해 주세요", "Couldn't connect. Check the address."))
+                }
+            }
+        }
     }
 
     private fun pickTime() {
