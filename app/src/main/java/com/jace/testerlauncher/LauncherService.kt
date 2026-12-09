@@ -1,0 +1,218 @@
+package com.jace.testerlauncher
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/**
+ * 체크한 앱을 하나씩 열고, 정해진 초가 지나면 다음 앱으로 넘어간다.
+ * 안드로이드는 뒤에 있는 앱이 다른 앱을 여는 것을 막기 때문에
+ * '다른 앱 위에 표시' 권한으로 작은 카운트다운 창을 띄운 상태에서 실행한다.
+ */
+class LauncherService : Service() {
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var wm: WindowManager
+    private lateinit var store: Store
+
+    private var queue: List<String> = emptyList()
+    private var index = -1
+    private var remaining = 0
+    private var opened = 0
+    private var running = false
+
+    private var overlay: View? = null
+    private var label: TextView? = null
+
+    private val tick = object : Runnable {
+        override fun run() {
+            remaining--
+            if (remaining <= 0) next() else {
+                updateText()
+                handler.postDelayed(this, 1000)
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        wm = getSystemService(WindowManager::class.java)
+        store = Store(this)
+        Notifs.ensureChannels(this)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> { finishRun(stopped = true); return START_NOT_STICKY }
+            ACTION_SKIP -> { if (running) next(); return START_NOT_STICKY }
+        }
+        startFg()
+        if (running) return START_NOT_STICKY
+        val pkgs = intent?.getStringArrayListExtra(EXTRA_PACKAGES) ?: arrayListOf()
+        if (pkgs.isEmpty() || !Settings.canDrawOverlays(this)) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        queue = pkgs
+        index = -1
+        opened = 0
+        running = true
+        showOverlay()
+        next()
+        return START_NOT_STICKY
+    }
+
+    private fun startFg() {
+        val stopPi = PendingIntent.getService(
+            this, 30,
+            Intent(this, LauncherService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = Notification.Builder(this, Notifs.CH_RUN)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle("테스트 앱 자동 실행 중")
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null as Icon?, "중지", stopPi).build())
+            .build()
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(Notifs.ID_RUN, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(Notifs.ID_RUN, n)
+        }
+    }
+
+    private fun next() {
+        handler.removeCallbacks(tick)
+        while (true) {
+            index++
+            if (index >= queue.size) { finishRun(stopped = false); return }
+            val pkg = queue[index]
+            val launch = packageManager.getLaunchIntentForPackage(pkg) ?: continue
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            try {
+                startActivity(launch)
+                store.markRun(pkg)
+                opened++
+            } catch (_: Exception) {
+                continue
+            }
+            remaining = store.seconds(pkg)
+            updateText()
+            handler.postDelayed(tick, 1000)
+            return
+        }
+    }
+
+    private fun appName(pkg: String): String = try {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    } catch (_: Exception) { pkg }
+
+    private fun updateText() {
+        val pkg = queue.getOrNull(index) ?: return
+        label?.text = "${index + 1}/${queue.size}  ${appName(pkg)}  ·  ${remaining}초"
+    }
+
+    private fun finishRun(stopped: Boolean) {
+        handler.removeCallbacks(tick)
+        if (running) {
+            if (!stopped) store.lastAllRun = Store.today()
+            // 카운트다운 창이 떠 있는 동안 이 앱 화면으로 돌아온다
+            try {
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        .putExtra(MainActivity.EXTRA_DONE, opened)
+                        .putExtra(MainActivity.EXTRA_STOPPED, stopped)
+                )
+            } catch (_: Exception) {
+            }
+        }
+        running = false
+        handler.postDelayed({ removeOverlay() }, 1500)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        handler.postDelayed({ stopSelf() }, 1600)
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun button(text: String, onClick: () -> Unit) = TextView(this).apply {
+        this.text = text
+        setTextColor(Color.parseColor("#8AB4F8"))
+        textSize = 14f
+        setPadding(dp(12), dp(6), dp(8), dp(6))
+        setOnClickListener { onClick() }
+    }
+
+    private fun showOverlay() {
+        if (overlay != null) return
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(6), dp(6), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#E6202124"))
+                cornerRadius = dp(24).toFloat()
+            }
+        }
+        val t = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 13f
+        }
+        box.addView(t)
+        box.addView(button("건너뛰기") { if (running) next() })
+        box.addView(button("중지") { finishRun(stopped = true) })
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(40)
+        }
+        try {
+            wm.addView(box, lp)
+            overlay = box
+            label = t
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun removeOverlay() {
+        overlay?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        overlay = null
+        label = null
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        removeOverlay()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_PACKAGES = "packages"
+        const val ACTION_STOP = "com.jace.testerlauncher.STOP"
+        const val ACTION_SKIP = "com.jace.testerlauncher.SKIP"
+    }
+}
