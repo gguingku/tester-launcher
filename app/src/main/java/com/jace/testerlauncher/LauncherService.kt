@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import android.widget.Toast
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -104,6 +105,32 @@ class LauncherService : Service() {
     private var tapWarning = false
     /** 미리 재생: 실행 기록을 남기지 않음 */
     private var preview = false
+    /** 지금 앱을 연 시각 (실행 중 녹화할 때 기준) */
+    private var launchedAt = 0L
+    private var recording = false
+
+    /** 실행 도중 '● 녹화': 카운트다운을 멈추고 지금 열린 앱을 녹화, 저장·취소하면 다음 앱으로 */
+    private fun recordCurrent() {
+        if (!running || recording) return
+        val pkg = queue.getOrNull(index) ?: return
+        val svc = TapService.instance
+        if (svc == null) {
+            Toast.makeText(this, tr("자동 탭(접근성)을 먼저 켜 주세요", "Turn on auto-tap (accessibility) first"), Toast.LENGTH_LONG).show()
+            return
+        }
+        recording = true
+        handler.removeCallbacks(tick)
+        handler.removeCallbacksAndMessages(TAP_TOKEN)
+        overlay?.visibility = View.GONE
+        svc.startRecording(pkg, appName(pkg), launchedAt) { saved ->
+            recording = false
+            overlay?.visibility = View.VISIBLE
+            if (saved) {
+                Toast.makeText(this, tr("녹화를 저장했어요. 다음 앱으로 넘어가요", "Recording saved. Moving to the next app"), Toast.LENGTH_SHORT).show()
+            }
+            if (running) handler.postDelayed({ if (running) next() }, 300)
+        }
+    }
 
     private fun next() {
         handler.removeCallbacks(tick)
@@ -116,6 +143,7 @@ class LauncherService : Service() {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             try {
                 startActivity(launch)
+                launchedAt = SystemClock.uptimeMillis()
                 if (!preview) store.markRun(pkg)
                 opened++
             } catch (_: Exception) {
@@ -200,7 +228,12 @@ class LauncherService : Service() {
             textSize = 13f
         }
         box.addView(t)
-        box.addView(button(tr("건너뛰기", "Skip")) { if (running) next() })
+        if (BuildConfig.HAS_TAP && !preview) {
+            box.addView(button(tr("● 녹화", "● Rec")) { recordCurrent() }.apply {
+                setTextColor(Color.parseColor("#F28B82"))
+            })
+        }
+        box.addView(button(tr("건너뛰기", "Skip")) { if (running && !recording) next() })
         box.addView(button(tr("중지", "Stop")) { finishRun(stopped = true) })
 
         val lp = WindowManager.LayoutParams(

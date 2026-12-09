@@ -11,7 +11,12 @@ import android.view.WindowManager
  */
 class TapService private constructor() {
     fun play(g: Store.Gesture, done: (() -> Unit)? = null) { done?.invoke() }
-    fun startRecording(pkg: String, label: String) {}
+    fun startRecording(
+        pkg: String,
+        label: String,
+        startAt: Long = 0L,
+        onFinish: ((Boolean) -> Unit)? = null
+    ) { onFinish?.invoke(false) }
 
     companion object {
         val instance: TapService? = null

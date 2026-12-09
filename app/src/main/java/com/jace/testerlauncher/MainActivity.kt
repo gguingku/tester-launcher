@@ -274,8 +274,23 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), 0)
+            // 안드로이드 15: 화면이 상태 표시줄·내비게이션 바 밑까지 그려지므로 그만큼 띄운다
+            setOnApplyWindowInsetsListener { v, insets ->
+                val top: Int
+                val bottom: Int
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val b = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+                    top = b.top; bottom = b.bottom
+                } else {
+                    @Suppress("DEPRECATION")
+                    top = insets.systemWindowInsetTop
+                    @Suppress("DEPRECATION")
+                    bottom = insets.systemWindowInsetBottom
+                }
+                v.setPadding(dp(16), top + dp(12), dp(16), bottom)
+                insets
+            }
         }
-
         val titleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -374,7 +389,10 @@ class MainActivity : Activity() {
         filterRow.addView(sortBtn)
         root.addView(filterRow)
         root.addView(TextView(this).apply {
-            text = tr("줄을 누르면 체크 · 오른쪽 '설정'에서 시간·누를 곳·일수 관리", "Tap a row to check it · Use 'Settings' on the right for time, recording and days")
+            text = if (BuildConfig.HAS_TAP)
+                tr("줄을 누르면 체크 · ● 녹화: 그 앱 동작 녹화 · ▶ 재생: 녹화한 동작 확인 · 설정: 시간·옵트인 날짜·다시 녹화",
+                    "Tap a row to check it · ● Rec: record actions · ▶ Play: replay them · Set: time, opt-in date, re-record")
+            else tr("줄을 누르면 체크 · 오른쪽 '설정'에서 시간·옵트인 날짜 관리", "Tap a row to check it · Use 'Set' on the right for time and opt-in date")
             textSize = 11f
             setPadding(0, 0, 0, dp(4))
         })
@@ -387,6 +405,19 @@ class MainActivity : Activity() {
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         setContentView(root)
+        // 밝은 배경이므로 상태 표시줄 아이콘을 어둡게
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.setSystemBarsAppearance(
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        }
+
         refreshHeader()
     }
 
@@ -725,12 +756,27 @@ class MainActivity : Activity() {
             texts.addView(TextView(this@MainActivity).apply { textSize = 15f; setTextColor(Color.parseColor("#202124")) })
             texts.addView(TextView(this@MainActivity).apply { textSize = 12f })
             row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(TextView(this@MainActivity).apply {
+            // 오른쪽 버튼 묶음: 위 = 설정, 아래 = ● 녹화 / ▶ 재생 (전체판)
+            val side = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+            }
+            side.addView(TextView(this@MainActivity).apply {
                 textSize = 12f
                 gravity = Gravity.CENTER
                 setTextColor(Color.parseColor("#1A73E8"))
-                setPadding(dp(8), dp(8), dp(8), dp(8))
+                setPadding(dp(8), dp(4), dp(8), dp(4))
             })
+            side.addView(TextView(this@MainActivity).apply {
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                background = GradientDrawable().apply {
+                    setColor(Color.TRANSPARENT)
+                    cornerRadius = dp(12).toFloat()
+                }
+            })
+            row.addView(side)
             row.addView(CheckBox(this@MainActivity).apply {
                 isFocusable = false
                 isClickable = false
@@ -745,7 +791,9 @@ class MainActivity : Activity() {
             val texts = row.getChildAt(1) as LinearLayout
             val name = texts.getChildAt(0) as TextView
             val sub = texts.getChildAt(1) as TextView
-            val set = row.getChildAt(2) as TextView
+            val side = row.getChildAt(2) as LinearLayout
+            val set = side.getChildAt(0) as TextView
+            val rec = side.getChildAt(1) as TextView
             val cb = row.getChildAt(3) as CheckBox
 
             icon.setImageDrawable(icons.getOrPut(item.pkg) { item.info.loadIcon(packageManager) })
@@ -773,9 +821,27 @@ class MainActivity : Activity() {
 
             val checked = item.pkg in sel
             val recOn = BuildConfig.HAS_TAP && store.tapsOn(item.pkg) && store.gestures(item.pkg).isNotEmpty()
-            set.text = (if (recOn) tr("녹화 ${mmss(store.recLength(item.pkg))}", "Rec ${mmss(store.recLength(item.pkg))}") else tr("${store.seconds(item.pkg)}초", "${store.seconds(item.pkg)}s")) + tr("\n설정", "\nSettings")
-            set.visibility = if (checked) View.VISIBLE else View.INVISIBLE
+            set.text = (if (recOn) mmss(store.recLength(item.pkg)) else tr("${store.seconds(item.pkg)}초", "${store.seconds(item.pkg)}s")) + tr(" · 설정", " · Set")
+            side.visibility = if (checked) View.VISIBLE else View.INVISIBLE
             set.setOnClickListener { showAppSettings(item) }
+
+            if (BuildConfig.HAS_TAP) {
+                rec.visibility = View.VISIBLE
+                val hasRec = store.gestures(item.pkg).isNotEmpty()
+                if (hasRec) {
+                    rec.text = tr("▶ 재생", "▶ Play")
+                    rec.setTextColor(Color.parseColor("#188038"))
+                    (rec.background as? GradientDrawable)?.setColor(Color.parseColor("#E6F4EA"))
+                    rec.setOnClickListener { previewPlay(item) }
+                } else {
+                    rec.text = tr("● 녹화", "● Rec")
+                    rec.setTextColor(Color.parseColor("#C5221F"))
+                    (rec.background as? GradientDrawable)?.setColor(Color.parseColor("#FCE8E6"))
+                    rec.setOnClickListener { startRecording(item) }
+                }
+            } else {
+                rec.visibility = View.GONE
+            }
             cb.isChecked = checked
             return row
         }

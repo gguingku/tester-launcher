@@ -96,12 +96,25 @@ class TapService : AccessibilityService() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    fun startRecording(pkg: String, label: String) {
+    /** 녹화가 끝났을 때 알려 줄 곳 (순서대로 실행 중 녹화한 경우). null 이면 실행기 화면으로 돌아감 */
+    private var onFinish: ((Boolean) -> Unit)? = null
+
+    /**
+     * startAt: 녹화 기준 시각(앱을 연 시각). 실행 도중 녹화하면 앱을 연 때부터 간격을 잰다.
+     * onFinish: true = 저장, false = 취소
+     */
+    fun startRecording(
+        pkg: String,
+        label: String,
+        startAt: Long = SystemClock.uptimeMillis(),
+        onFinish: ((Boolean) -> Unit)? = null
+    ) {
         removeViews()
+        this.onFinish = onFinish
         recPkg = pkg
         recLabel = label
         recGest.clear()
-        recStart = SystemClock.uptimeMillis()
+        recStart = startAt
         lastEnd = recStart
 
         val cap = View(this).apply {
@@ -139,7 +152,11 @@ class TapService : AccessibilityService() {
             gravity = Gravity.END
         }
         btns.addView(barButton(tr("되돌리기", "Undo"), "#8AB4F8") { undoLast() })
-        btns.addView(barButton(tr("취소", "Cancel"), "#8AB4F8") { cancelRecording(); backToApp(null, 0) })
+        btns.addView(barButton(tr("취소", "Cancel"), "#8AB4F8") {
+            val cb = onFinish
+            cancelRecording()
+            if (cb != null) cb(false) else backToApp(null, 0)
+        })
         btns.addView(barButton(tr("■ 종료·저장", "■ Stop & save"), "#F28B82") { finishRecording() })
         box.addView(btns)
         val blp = WindowManager.LayoutParams(
@@ -287,12 +304,15 @@ class TapService : AccessibilityService() {
         val n = recGest.size
         removeViews()
         recPkg = null
-        backToApp(pkg, n)
+        val cb = onFinish
+        onFinish = null
+        if (cb != null) cb(true) else backToApp(pkg, n)
     }
 
     private fun cancelRecording() {
         removeViews()
         recPkg = null
+        onFinish = null
     }
 
     private fun backToApp(pkg: String?, count: Int) {

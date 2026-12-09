@@ -11,25 +11,25 @@ android {
         applicationId = "com.jace.testerlauncher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.6"
+        versionCode = 8
+        versionName = "1.7"
     }
 
     buildFeatures {
         buildConfig = true
     }
 
-    // 기본판: 자동 탭 없음 (그룹 공유·플레이 스토어용)
-    // 전체판: 녹화·재생 포함, 별도 앱(.full)으로 설치
+    // 기본판: 자동 탭 없음 (그룹 공유·플레이 스토어용), 별도 앱(.basic)
+    // 전체판: 녹화·재생 포함, 기존 앱 주소를 이어받아 체크 목록·기록 유지
     flavorDimensions += "edition"
     productFlavors {
         create("basic") {
             dimension = "edition"
+            applicationIdSuffix = ".basic"
             buildConfigField("boolean", "HAS_TAP", "false")
         }
         create("full") {
             dimension = "edition"
-            applicationIdSuffix = ".full"
             versionNameSuffix = "-full"
             buildConfigField("boolean", "HAS_TAP", "true")
         }
