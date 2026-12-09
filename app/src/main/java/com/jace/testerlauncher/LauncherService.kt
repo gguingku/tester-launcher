@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -99,8 +100,11 @@ class LauncherService : Service() {
         }
     }
 
+    private var tapWarning = false
+
     private fun next() {
         handler.removeCallbacks(tick)
+        handler.removeCallbacksAndMessages(TAP_TOKEN)
         while (true) {
             index++
             if (index >= queue.size) { finishRun(stopped = false); return }
@@ -114,7 +118,22 @@ class LauncherService : Service() {
             } catch (_: Exception) {
                 continue
             }
-            remaining = store.seconds(pkg)
+            // 시작 전 누르기: 기록한 간격대로 예약
+            var acc = 0L
+            tapWarning = false
+            if (store.tapsOn(pkg)) {
+                val taps = store.taps(pkg)
+                if (taps.isNotEmpty() && TapService.instance == null) tapWarning = true
+                val (sw, sh) = TapService.screenSize(this)
+                for (t in taps) {
+                    acc += t.delay
+                    handler.postAtTime(
+                        { TapService.instance?.tap(t.x * sw, t.y * sh) },
+                        TAP_TOKEN, SystemClock.uptimeMillis() + acc
+                    )
+                }
+            }
+            remaining = maxOf(store.seconds(pkg), ((acc + 999) / 1000).toInt() + 5)
             updateText()
             handler.postDelayed(tick, 1000)
             return
@@ -127,11 +146,14 @@ class LauncherService : Service() {
 
     private fun updateText() {
         val pkg = queue.getOrNull(index) ?: return
-        label?.text = "${index + 1}/${queue.size}  ${appName(pkg)}  ·  ${remaining}초"
+        val day = store.dayNumber(pkg)?.let { " ${it}일째" } ?: ""
+        val warn = if (tapWarning) "  (자동 탭 꺼짐)" else ""
+        label?.text = "${index + 1}/${queue.size}  ${appName(pkg)}$day  ·  ${remaining}초$warn"
     }
 
     private fun finishRun(stopped: Boolean) {
         handler.removeCallbacks(tick)
+        handler.removeCallbacksAndMessages(TAP_TOKEN)
         if (running) {
             if (!stopped) store.lastAllRun = Store.today()
             // 카운트다운 창이 떠 있는 동안 이 앱 화면으로 돌아온다
@@ -214,5 +236,6 @@ class LauncherService : Service() {
         const val EXTRA_PACKAGES = "packages"
         const val ACTION_STOP = "com.jace.testerlauncher.STOP"
         const val ACTION_SKIP = "com.jace.testerlauncher.SKIP"
+        private val TAP_TOKEN = Any()
     }
 }

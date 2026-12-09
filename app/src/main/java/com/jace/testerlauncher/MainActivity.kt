@@ -28,6 +28,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.NumberPicker
+import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -48,6 +49,7 @@ class MainActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var permNotif: Button
     private lateinit var permOverlay: Button
+    private lateinit var permTap: Button
     private lateinit var timeBtn: Button
     private lateinit var runBtn: Button
     private lateinit var search: EditText
@@ -55,11 +57,9 @@ class MainActivity : Activity() {
     private lateinit var sortBtn: Button
     private val dateFmt = java.text.SimpleDateFormat("M/d", Locale.KOREA)
 
-    private fun updateSortText() {
-        sortBtn.text = if (store.sortRecent) "최신 설치순 ▾" else "이름순 ▾"
-    }
-
     private var pendingRun = false
+    private var pendingSettingsPkg: String? = null
+    private var openDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -108,6 +108,14 @@ class MainActivity : Activity() {
             i.removeExtra(EXTRA_DONE)
             toast(if (stopped) "중지했어요 (${n}개 실행됨)" else "완료! 앱 ${n}개를 실행했어요")
         }
+        val recPkg = i.getStringExtra(EXTRA_RECORDED_PKG)
+        if (recPkg != null) {
+            val n = i.getIntExtra(EXTRA_RECORDED_COUNT, 0)
+            i.removeExtra(EXTRA_RECORDED_PKG)
+            toast(if (n > 0) "누를 곳 ${n}번을 저장했어요" else "누를 곳 없이 저장했어요")
+            val item = all.firstOrNull { it.pkg == recPkg }
+            if (item != null) showAppSettings(item) else pendingSettingsPkg = recPkg
+        }
     }
 
     // ---------- 실행 ----------
@@ -131,6 +139,21 @@ class MainActivity : Activity() {
                 .show()
             return
         }
+        val needTap = list.any { store.tapsOn(it) && store.taps(it).isNotEmpty() }
+        if (needTap && TapService.instance == null) {
+            AlertDialog.Builder(this)
+                .setTitle("자동 탭이 꺼져 있어요")
+                .setMessage("시작 전 누를 곳을 기록한 앱이 있지만 접근성 권한이 꺼져 있어서 누르지 못해요.\n\n그대로 실행할까요?")
+                .setPositiveButton("그냥 실행") { _, _ -> launchService(list) }
+                .setNeutralButton("권한 켜기") { _, _ -> showTapHelp() }
+                .setNegativeButton("취소", null)
+                .show()
+            return
+        }
+        launchService(list)
+    }
+
+    private fun launchService(list: List<String>) {
         val ordered = ArrayList(list.sortedBy { labelOf(it).lowercase() })
         getSystemService(NotificationManager::class.java).cancel(Notifs.ID_DAILY)
         startForegroundService(
@@ -172,9 +195,33 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showTapHelp() {
+        AlertDialog.Builder(this)
+            .setTitle("자동 탭 켜기 (접근성)")
+            .setMessage(
+                "시작 버튼 등을 대신 누르려면 접근성 권한이 필요해요. 화면 내용은 읽지 않고, 기록한 위치만 눌러요.\n\n" +
+                    "1. '접근성 설정 열기' → 설치된 앱(또는 설치된 서비스) → '테스트앱 실행기 자동 탭' 켜기\n\n" +
+                    "2. 회색으로 막혀서 안 켜지면: '앱 정보 열기' → 오른쪽 위 ⋮ → '제한된 설정 허용' 후 1번을 다시 하세요."
+            )
+            .setPositiveButton("접근성 설정 열기") { _, _ ->
+                try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (_: Exception) {}
+            }
+            .setNeutralButton("앱 정보 열기") { _, _ ->
+                try {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                } catch (_: Exception) {}
+            }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
     // ---------- 화면 ----------
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun updateSortText() {
+        sortBtn.text = if (store.sortRecent) "최신 설치순 ▾" else "이름순 ▾"
+    }
 
     private fun buildUi() {
         val root = LinearLayout(this).apply {
@@ -194,10 +241,12 @@ class MainActivity : Activity() {
         root.addView(statusText)
 
         val permRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        permNotif = Button(this).apply { textSize = 13f; setOnClickListener { requestNotif() } }
-        permOverlay = Button(this).apply { textSize = 13f; setOnClickListener { openOverlaySettings() } }
-        permRow.addView(permNotif, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        permRow.addView(permOverlay, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        permNotif = Button(this).apply { textSize = 12f; setOnClickListener { requestNotif() } }
+        permOverlay = Button(this).apply { textSize = 12f; setOnClickListener { openOverlaySettings() } }
+        permTap = Button(this).apply { textSize = 12f; setOnClickListener { showTapHelp() } }
+        for (b in listOf(permNotif, permOverlay, permTap)) {
+            permRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
         root.addView(permRow)
 
         val timeRow = LinearLayout(this).apply {
@@ -265,7 +314,7 @@ class MainActivity : Activity() {
         filterRow.addView(sortBtn)
         root.addView(filterRow)
         root.addView(TextView(this).apply {
-            text = "줄을 누르면 체크 · 오른쪽 초를 누르면 시간 변경"
+            text = "줄을 누르면 체크 · 오른쪽 '설정'에서 시간·누를 곳·일수 관리"
             textSize = 11f
             setPadding(0, 0, 0, dp(4))
         })
@@ -274,7 +323,7 @@ class MainActivity : Activity() {
         adapter = AppAdapter()
         list.adapter = adapter
         list.setOnItemClickListener { _, _, pos, _ -> toggle(shown[pos]) }
-        list.setOnItemLongClickListener { _, _, pos, _ -> pickSeconds(shown[pos]); true }
+        list.setOnItemLongClickListener { _, _, pos, _ -> showAppSettings(shown[pos]); true }
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         setContentView(root)
@@ -283,8 +332,9 @@ class MainActivity : Activity() {
 
     private fun refreshHeader() {
         if (!::statusText.isInitialized) return
-        permNotif.text = if (notifGranted()) "알림 권한 ✓" else "알림 권한 켜기"
-        permOverlay.text = if (Settings.canDrawOverlays(this)) "화면 위 표시 ✓" else "화면 위 표시 켜기"
+        permNotif.text = if (notifGranted()) "알림 ✓" else "알림 켜기"
+        permOverlay.text = if (Settings.canDrawOverlays(this)) "화면 위 ✓" else "화면 위 켜기"
+        permTap.text = if (TapService.instance != null) "자동 탭 ✓" else "자동 탭 켜기"
 
         val h = store.alarmHour
         val m = store.alarmMinute
@@ -311,30 +361,182 @@ class MainActivity : Activity() {
         }, store.alarmHour, store.alarmMinute, false).show()
     }
 
-    private fun pickSeconds(item: AppItem) {
-        val values = (1..36).map { it * 5 }  // 5초 ~ 180초
+    /** 숫자 고르기 공통 창 */
+    private fun pickValue(title: String, labels: List<String>, current: Int, onPick: (Int) -> Unit) {
         val picker = NumberPicker(this).apply {
             minValue = 0
-            maxValue = values.size - 1
-            displayedValues = values.map { "${it}초" }.toTypedArray()
-            value = (values.indexOfFirst { it >= store.seconds(item.pkg) }).coerceAtLeast(0)
+            maxValue = labels.size - 1
+            displayedValues = labels.toTypedArray()
+            value = current.coerceIn(0, labels.size - 1)
             wrapSelectorWheel = false
         }
         AlertDialog.Builder(this)
-            .setTitle("${item.label} 실행 시간")
-            .setMessage("이 앱을 열어 두고 다음 앱으로 넘어가기까지 시간")
+            .setTitle(title)
             .setView(picker)
-            .setPositiveButton("저장") { _, _ ->
-                store.setSeconds(item.pkg, values[picker.value])
-                adapter.notifyDataSetChanged()
-            }
-            .setNeutralButton("체크한 앱 전부 적용") { _, _ ->
-                sel.forEach { store.setSeconds(it, values[picker.value]) }
-                store.setSeconds(item.pkg, values[picker.value])
-                adapter.notifyDataSetChanged()
-            }
+            .setPositiveButton("저장") { _, _ -> onPick(picker.value) }
             .setNegativeButton("취소", null)
             .show()
+    }
+
+    // ---------- 앱별 설정 ----------
+
+    private fun fmtSec(ms: Long): String = String.format(Locale.KOREA, "%.1f초", ms / 1000.0)
+
+    private fun showAppSettings(item: AppItem) {
+        openDialog?.dismiss()
+        val pkg = item.pkg
+        val reopen = { showAppSettings(item) }
+
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), dp(8))
+        }
+        fun section(t: String) = body.addView(TextView(this).apply {
+            text = t
+            textSize = 13f
+            setTextColor(Color.parseColor("#1A73E8"))
+            setPadding(0, dp(14), 0, dp(4))
+        })
+        fun line(t: String, size: Float = 15f) = TextView(this).apply {
+            text = t
+            textSize = size
+            setTextColor(Color.parseColor("#202124"))
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        fun smallBtn(t: String, onClick: () -> Unit) = Button(this).apply {
+            text = t
+            textSize = 13f
+            setOnClickListener { onClick() }
+        }
+
+        // 1) 며칠째
+        section("테스트 일수")
+        val day = store.dayNumber(pkg)
+        val runDays = store.runDays(pkg)
+        val dayText = if (day == null) "아직 실행 기록 없음" else {
+            val missed = (day - runDays).coerceAtLeast(0)
+            "오늘 ${day}일째 · 실행한 날 ${runDays}일" +
+                (if (missed > 0) " · 빠진 날 ${missed}일" else "") +
+                "\n시작일 ${store.firstRun(pkg)?.substring(5)?.replace('-', '/')}"
+        }
+        body.addView(line(dayText))
+        body.addView(smallBtn("일수 초기화") {
+            AlertDialog.Builder(this)
+                .setMessage("${item.label}의 일수를 처음부터 다시 셀까요?\n(다음 실행하는 날이 1일째가 돼요)")
+                .setPositiveButton("초기화") { _, _ ->
+                    store.resetDays(pkg)
+                    adapter.notifyDataSetChanged()
+                    reopen()
+                }
+                .setNegativeButton("취소", null)
+                .show()
+        })
+
+        // 2) 실행 시간
+        section("실행 시간")
+        val secValues = (1..36).map { it * 5 }
+        val secRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        secRow.addView(line("다음 앱으로 넘어가기까지 ${store.seconds(pkg)}초"),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        secRow.addView(smallBtn("변경") {
+            pickValue("${item.label} 실행 시간", secValues.map { "${it}초" },
+                secValues.indexOfFirst { it >= store.seconds(pkg) }.coerceAtLeast(0)) { idx ->
+                store.setSeconds(pkg, secValues[idx])
+                adapter.notifyDataSetChanged()
+                reopen()
+            }
+        })
+        body.addView(secRow)
+
+        // 3) 시작 전 누르기
+        section("시작 전 눌러야 할 곳")
+        val taps = store.taps(pkg)
+        val sw = Switch(this).apply {
+            text = "누를 곳 있음"
+            textSize = 15f
+            isChecked = store.tapsOn(pkg)
+            setOnCheckedChangeListener { _, c ->
+                store.setTapsOn(pkg, c)
+                adapter.notifyDataSetChanged()
+                if (c && store.taps(pkg).isEmpty()) {
+                    toast("'기록하기'로 누를 곳을 정해 주세요")
+                }
+            }
+        }
+        body.addView(sw)
+
+        if (taps.isEmpty()) {
+            body.addView(line("기록된 위치 없음", 13f))
+        } else {
+            val total = taps.sumOf { it.delay }
+            body.addView(line("총 ${taps.size}번 · 실행 후 약 ${fmtSec(total)}에 끝남", 13f))
+            val delayValues = (1..60).map { it * 500L }  // 0.5초 ~ 30초
+            taps.forEachIndexed { i, t ->
+                val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                val what = if (i == 0) "앱 실행 후" else "${i}번째 누른 뒤"
+                val pos = "위치 ${(t.x * 100).toInt()}%, ${(t.y * 100).toInt()}%"
+                r.addView(line("${i + 1}번째 · $what ${fmtSec(t.delay)}\n$pos", 13f),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                r.addView(smallBtn("간격") {
+                    pickValue("${i + 1}번째 누르기 전 기다릴 시간", delayValues.map { fmtSec(it) },
+                        delayValues.indexOfFirst { it >= t.delay }.let { if (it < 0) delayValues.size - 1 else it }) { idx ->
+                        val list = store.taps(pkg).toMutableList()
+                        if (i < list.size) {
+                            list[i] = list[i].copy(delay = delayValues[idx])
+                            store.setTaps(pkg, list)
+                        }
+                        reopen()
+                    }
+                })
+                r.addView(smallBtn("삭제") {
+                    val list = store.taps(pkg).toMutableList()
+                    if (i < list.size) list.removeAt(i)
+                    store.setTaps(pkg, list)
+                    if (list.isEmpty()) store.setTapsOn(pkg, false)
+                    adapter.notifyDataSetChanged()
+                    reopen()
+                })
+                body.addView(r)
+            }
+        }
+
+        val actRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actRow.addView(smallBtn(if (taps.isEmpty()) "기록하기" else "다시 기록") { startRecording(item) },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (taps.isNotEmpty()) {
+            actRow.addView(smallBtn("전부 지우기") {
+                store.setTaps(pkg, emptyList())
+                store.setTapsOn(pkg, false)
+                adapter.notifyDataSetChanged()
+                reopen()
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        body.addView(actRow)
+        body.addView(line("기록 전에 최근 앱 목록에서 이 앱을 밀어서 닫아 두면 처음 화면부터 기록돼요.", 12f))
+
+        val scroll = ScrollView(this).apply { addView(body) }
+        openDialog = AlertDialog.Builder(this)
+            .setTitle(item.label)
+            .setView(scroll)
+            .setPositiveButton("닫기", null)
+            .show()
+    }
+
+    private fun startRecording(item: AppItem) {
+        val svc = TapService.instance
+        if (svc == null) {
+            showTapHelp()
+            return
+        }
+        val launch = packageManager.getLaunchIntentForPackage(item.pkg)
+        if (launch == null) {
+            toast("이 앱을 열 수 없어요")
+            return
+        }
+        openDialog?.dismiss()
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        startActivity(launch)
+        svc.startRecording(item.pkg, item.label)
     }
 
     private fun toggle(item: AppItem) {
@@ -361,6 +563,10 @@ class MainActivity : Activity() {
             runOnUiThread {
                 all = items
                 applyFilter()
+                pendingSettingsPkg?.let { p ->
+                    pendingSettingsPkg = null
+                    all.firstOrNull { it.pkg == p }?.let { showAppSettings(it) }
+                }
             }
         }.start()
     }
@@ -390,7 +596,7 @@ class MainActivity : Activity() {
             val row = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(60)
+                minimumHeight = dp(64)
                 setPadding(0, dp(6), 0, dp(6))
             }
             row.addView(ImageView(this@MainActivity), LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(12) })
@@ -399,9 +605,10 @@ class MainActivity : Activity() {
             texts.addView(TextView(this@MainActivity).apply { textSize = 12f })
             row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(TextView(this@MainActivity).apply {
-                textSize = 13f
+                textSize = 12f
+                gravity = Gravity.CENTER
                 setTextColor(Color.parseColor("#1A73E8"))
-                setPadding(dp(10), dp(8), dp(10), dp(8))
+                setPadding(dp(8), dp(8), dp(8), dp(8))
             })
             row.addView(CheckBox(this@MainActivity).apply {
                 isFocusable = false
@@ -417,24 +624,30 @@ class MainActivity : Activity() {
             val texts = row.getChildAt(1) as LinearLayout
             val name = texts.getChildAt(0) as TextView
             val sub = texts.getChildAt(1) as TextView
-            val sec = row.getChildAt(2) as TextView
+            val set = row.getChildAt(2) as TextView
             val cb = row.getChildAt(3) as CheckBox
 
             icon.setImageDrawable(icons.getOrPut(item.pkg) { item.info.loadIcon(packageManager) })
-            name.text = item.label
+
+            val day = store.dayNumber(item.pkg)
+            name.text = if (day != null) "${item.label}  ·  ${day}일째" else item.label
+
             val last = store.lastRun(item.pkg)
-            val runText = when {
-                last == null -> "실행 기록 없음"
-                last == Store.today() -> "오늘 실행함 ✓"
-                else -> "마지막 실행 " + last.substring(5).replace('-', '/').trimStart('0')
+            val parts = ArrayList<String>()
+            if (item.installed > 0) parts.add("설치 " + dateFmt.format(java.util.Date(item.installed)))
+            when {
+                last == null -> parts.add("실행 기록 없음")
+                last == Store.today() -> parts.add("실행 ${store.runDays(item.pkg)}일 · 오늘 ✓")
+                else -> parts.add("실행 ${store.runDays(item.pkg)}일 · 마지막 " + last.substring(5).replace('-', '/'))
             }
-            val inst = if (item.installed > 0) "설치 " + dateFmt.format(java.util.Date(item.installed)) + " · " else ""
-            sub.text = inst + runText
+            sub.text = parts.joinToString(" · ")
             sub.setTextColor(Color.parseColor(if (last == Store.today()) "#188038" else "#5F6368"))
+
             val checked = item.pkg in sel
-            sec.text = "${store.seconds(item.pkg)}초"
-            sec.visibility = if (checked) View.VISIBLE else View.INVISIBLE
-            sec.setOnClickListener { pickSeconds(item) }
+            val tapCount = if (store.tapsOn(item.pkg)) store.taps(item.pkg).size else 0
+            set.text = "${store.seconds(item.pkg)}초" + (if (tapCount > 0) "\n탭 ${tapCount}번" else "") + "\n설정"
+            set.visibility = if (checked) View.VISIBLE else View.INVISIBLE
+            set.setOnClickListener { showAppSettings(item) }
             cb.isChecked = checked
             return row
         }
@@ -444,5 +657,7 @@ class MainActivity : Activity() {
         const val ACTION_RUN_NOW = "com.jace.testerlauncher.RUN_NOW"
         const val EXTRA_DONE = "done"
         const val EXTRA_STOPPED = "stopped"
+        const val EXTRA_RECORDED_PKG = "recorded_pkg"
+        const val EXTRA_RECORDED_COUNT = "recorded_count"
     }
 }

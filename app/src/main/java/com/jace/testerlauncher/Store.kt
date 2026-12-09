@@ -2,10 +2,14 @@ package com.jace.testerlauncher
 
 import android.content.Context
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 /** 설정과 실행 기록 저장 (SharedPreferences) */
 class Store(ctx: Context) {
     private val p = ctx.getSharedPreferences("store", Context.MODE_PRIVATE)
+
+    /** 시작 전 누를 위치. x, y = 화면 비율(0~1), delay = 앞 동작(실행 또는 이전 탭) 후 기다릴 ms */
+    data class Tap(val x: Float, val y: Float, val delay: Long)
 
     var selected: Set<String>
         get() = HashSet(p.getStringSet("selected", emptySet()) ?: emptySet())
@@ -14,8 +18,52 @@ class Store(ctx: Context) {
     fun seconds(pkg: String): Int = p.getInt("sec_$pkg", DEFAULT_SECONDS)
     fun setSeconds(pkg: String, s: Int) { p.edit().putInt("sec_$pkg", s).apply() }
 
+    // ---------- 실행 기록 / 며칠째 ----------
+
     fun lastRun(pkg: String): String? = p.getString("last_$pkg", null)
-    fun markRun(pkg: String) { p.edit().putString("last_$pkg", today()).apply() }
+    fun firstRun(pkg: String): String? = p.getString("first_$pkg", null)
+    fun runDays(pkg: String): Int = p.getInt("days_$pkg", 0)
+
+    /** 처음 실행한 날을 1일째로 센 오늘 날짜 번호. 기록 없으면 null */
+    fun dayNumber(pkg: String): Int? = firstRun(pkg)?.let {
+        try {
+            ChronoUnit.DAYS.between(LocalDate.parse(it), LocalDate.now()).toInt() + 1
+        } catch (_: Exception) { null }
+    }
+
+    fun markRun(pkg: String) {
+        val t = today()
+        val e = p.edit()
+        if (lastRun(pkg) != t) e.putInt("days_$pkg", runDays(pkg) + 1)
+        if (firstRun(pkg) == null) e.putString("first_$pkg", t)
+        e.putString("last_$pkg", t).apply()
+    }
+
+    fun resetDays(pkg: String) {
+        p.edit().remove("first_$pkg").remove("days_$pkg").remove("last_$pkg").apply()
+    }
+
+    // ---------- 시작 전 누르기 ----------
+
+    fun tapsOn(pkg: String): Boolean = p.getBoolean("tapson_$pkg", false)
+    fun setTapsOn(pkg: String, on: Boolean) { p.edit().putBoolean("tapson_$pkg", on).apply() }
+
+    fun taps(pkg: String): List<Tap> {
+        val s = p.getString("taps_$pkg", "") ?: ""
+        if (s.isBlank()) return emptyList()
+        return s.split(";").mapNotNull { part ->
+            val a = part.split(",")
+            if (a.size != 3) null else try {
+                Tap(a[0].toFloat(), a[1].toFloat(), a[2].toLong())
+            } catch (_: Exception) { null }
+        }
+    }
+
+    fun setTaps(pkg: String, list: List<Tap>) {
+        p.edit().putString("taps_$pkg", list.joinToString(";") { "${it.x},${it.y},${it.delay}" }).apply()
+    }
+
+    // ---------- 전체 ----------
 
     var lastAllRun: String?
         get() = p.getString("last_all", null)
