@@ -17,10 +17,10 @@ object Notifs {
     fun ensureChannels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CH_DAILY, "매일 실행 알림", NotificationManager.IMPORTANCE_HIGH)
+            NotificationChannel(CH_DAILY, tr("매일 실행 알림", "Daily reminder"), NotificationManager.IMPORTANCE_HIGH)
         )
         nm.createNotificationChannel(
-            NotificationChannel(CH_RUN, "자동 실행 중 표시", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CH_RUN, tr("자동 실행 중 표시", "Running indicator"), NotificationManager.IMPORTANCE_LOW)
         )
     }
 
@@ -38,11 +38,11 @@ object Notifs {
         val pi = runNowIntent(ctx)
         val n = Notification.Builder(ctx, CH_DAILY)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("테스트 앱 실행할 시간이에요")
-            .setContentText("체크한 앱 ${count}개를 순서대로 열어요. 눌러서 시작하세요.")
+            .setContentTitle(tr("테스트 앱 실행할 시간이에요", "Time to open your test apps"))
+            .setContentText(tr("체크한 앱 ${count}개를 순서대로 열어요. 눌러서 시작하세요.", "Opens your ${count} checked apps one by one. Tap to start."))
             .setContentIntent(pi)
             .setAutoCancel(true)
-            .addAction(Notification.Action.Builder(null as Icon?, "지금 실행", pi).build())
+            .addAction(Notification.Action.Builder(null as Icon?, tr("지금 실행", "Open now"), pi).build())
             .build()
         try {
             ctx.getSystemService(NotificationManager::class.java).notify(ID_DAILY, n)

@@ -138,9 +138,9 @@ class TapService : AccessibilityService() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
         }
-        btns.addView(barButton("되돌리기", "#8AB4F8") { undoLast() })
-        btns.addView(barButton("취소", "#8AB4F8") { cancelRecording(); backToApp(null, 0) })
-        btns.addView(barButton("■ 종료·저장", "#F28B82") { finishRecording() })
+        btns.addView(barButton(tr("되돌리기", "Undo"), "#8AB4F8") { undoLast() })
+        btns.addView(barButton(tr("취소", "Cancel"), "#8AB4F8") { cancelRecording(); backToApp(null, 0) })
+        btns.addView(barButton(tr("■ 종료·저장", "■ Stop & save"), "#F28B82") { finishRecording() })
         box.addView(btns)
         val blp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -199,8 +199,8 @@ class TapService : AccessibilityService() {
 
     private fun updateBar() {
         val elapsed = SystemClock.uptimeMillis() - recStart
-        barText?.text = "● 녹화 ${mmss(elapsed)} · 동작 ${recGest.size}개 · $recLabel\n" +
-            "평소처럼 눌러 보고 끝나면 종료 (이 글자를 끌면 막대 이동)"
+        barText?.text = tr("● 녹화 ${mmss(elapsed)} · 동작 ${recGest.size}개 · $recLabel\n", "● REC ${mmss(elapsed)} · ${recGest.size} actions · $recLabel\n") +
+            tr("평소처럼 눌러 보고 끝나면 종료 (이 글자를 끌면 막대 이동)", "Use the app as usual, then stop (drag this text to move the bar)")
         if (capture != null) {
             handler.removeCallbacks(barTick)
             handler.postDelayed(barTick, 1000)

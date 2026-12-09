@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="a11y_desc">테스트앱 실행기가 앱을 열 때, 미리 기록해 둔 위치(시작 버튼 등)를 대신 눌러 줍니다. 화면 내용은 읽지 않고, 기록한 위치만 누릅니다.</string>
-    <string name="a11y_label">테스트앱 실행기 자동 탭</string>
+    <string name="app_name">Tester Launcher</string>
+    <string name="a11y_label">Tester Launcher auto-tap</string>
+    <string name="a11y_desc">When Tester Launcher opens an app, this replays the taps and swipes you recorded for that app. It does not read screen content; it only replays your own recorded actions.</string>
 </resources>

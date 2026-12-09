@@ -90,9 +90,9 @@ class LauncherService : Service() {
         )
         val n = Notification.Builder(this, Notifs.CH_RUN)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("테스트 앱 자동 실행 중")
+            .setContentTitle(tr("테스트 앱 자동 실행 중", "Opening test apps"))
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null as Icon?, "중지", stopPi).build())
+            .addAction(Notification.Action.Builder(null as Icon?, tr("중지", "Stop"), stopPi).build())
             .build()
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(Notifs.ID_RUN, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -148,9 +148,9 @@ class LauncherService : Service() {
 
     private fun updateText() {
         val pkg = queue.getOrNull(index) ?: return
-        val day = store.dayNumber(pkg)?.let { " ${it}일째" } ?: ""
-        val warn = if (tapWarning) "  (자동 탭 꺼짐)" else ""
-        label?.text = "${index + 1}/${queue.size}  ${appName(pkg)}$day  ·  ${remaining}초$warn"
+        val day = store.dayNumber(pkg)?.let { tr(" ${it}일째", " day ${it}") } ?: ""
+        val warn = if (tapWarning) tr("  (자동 탭 꺼짐)", "  (auto-tap off)") else ""
+        label?.text = tr("${index + 1}/${queue.size}  ${appName(pkg)}$day  ·  ${remaining}초$warn", "${index + 1}/${queue.size}  ${appName(pkg)}$day  ·  ${remaining}s$warn")
     }
 
     private fun finishRun(stopped: Boolean) {
@@ -200,8 +200,8 @@ class LauncherService : Service() {
             textSize = 13f
         }
         box.addView(t)
-        box.addView(button("건너뛰기") { if (running) next() })
-        box.addView(button("중지") { finishRun(stopped = true) })
+        box.addView(button(tr("건너뛰기", "Skip")) { if (running) next() })
+        box.addView(button(tr("중지", "Stop")) { finishRun(stopped = true) })
 
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,

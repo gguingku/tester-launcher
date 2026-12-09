@@ -11,8 +11,8 @@ android {
         applicationId = "com.jace.testerlauncher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
     }
 
     // 고정된 서명 키: 새 버전 APK를 기존 앱 위에 덮어 설치할 수 있게 함

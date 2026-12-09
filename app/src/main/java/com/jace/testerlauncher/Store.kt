@@ -84,9 +84,9 @@ class Store(ctx: Context) {
                 val (x0, y0) = pts.first()
                 val far = pts.any { (x, y) -> Math.abs(x - x0) > 0.03f || Math.abs(y - y0) > 0.03f }
                 return when {
-                    far -> "밀기"
-                    duration >= 500 -> "길게 누르기"
-                    else -> "탭"
+                    far -> tr("밀기", "Swipe")
+                    duration >= 500 -> tr("길게 누르기", "Long press")
+                    else -> tr("탭", "Tap")
                 }
             }
     }
