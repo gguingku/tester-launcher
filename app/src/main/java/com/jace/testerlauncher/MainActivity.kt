@@ -72,7 +72,39 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33 && !notifGranted()) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+        val i = intent
+        val special = i?.action == ACTION_RUN_NOW || i?.hasExtra(EXTRA_DONE) == true || i?.hasExtra(EXTRA_RECORDED_PKG) == true
         handleIntent(intent)
+        if (savedInstanceState == null && !special && !store.tipsHidden) showTips()
+    }
+
+    /** 실행 시 뜨는 사용 팁 (더 이상 보지 않기 가능) */
+    private fun showTips() {
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), 0)
+        }
+        body.addView(TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.parseColor("#202124"))
+            setLineSpacing(0f, 1.25f)
+            text = "• 누를 곳을 기록하기 전에, 최근 앱 목록에서 그 앱을 밀어서 닫아 두세요. 그래야 첫 화면부터 기록돼요.\n\n" +
+                "• 앱이 이미 켜진 채로 남아 있으면 시작 화면 대신 하던 화면이 떠서, 기록한 위치가 엉뚱한 곳을 누를 수 있어요.\n\n" +
+                "• 그럴 땐 그 앱의 첫 번째 누르기 간격을 조금 늘리고, 구매 버튼 근처처럼 위험한 위치는 기록하지 마세요."
+        })
+        val never = CheckBox(this).apply {
+            text = "더 이상 보지 않기"
+            textSize = 14f
+            isChecked = store.tipsHidden
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        body.addView(never)
+        AlertDialog.Builder(this)
+            .setTitle("사용 팁")
+            .setView(body)
+            .setPositiveButton("확인") { _, _ -> store.tipsHidden = never.isChecked }
+            .setOnCancelListener { store.tipsHidden = never.isChecked }
+            .show()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -229,11 +261,23 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(12), dp(16), 0)
         }
 
-        root.addView(TextView(this).apply {
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(TextView(this).apply {
             text = "테스트앱 실행기"
             textSize = 22f
             setTextColor(Color.parseColor("#202124"))
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        titleRow.addView(TextView(this).apply {
+            text = "사용 팁"
+            textSize = 13f
+            setTextColor(Color.parseColor("#1A73E8"))
+            setPadding(dp(10), dp(6), 0, dp(6))
+            setOnClickListener { showTips() }
         })
+        root.addView(titleRow)
         statusText = TextView(this).apply {
             textSize = 13f
             setPadding(0, dp(4), 0, dp(8))

@@ -74,6 +74,11 @@ class Store(ctx: Context) {
         get() = p.getBoolean("sort_recent", true)
         set(v) { p.edit().putBoolean("sort_recent", v).apply() }
 
+    /** 시작 팁 창 '더 이상 보지 않기' */
+    var tipsHidden: Boolean
+        get() = p.getBoolean("tips_hidden", false)
+        set(v) { p.edit().putBoolean("tips_hidden", v).apply() }
+
     var alarmEnabled: Boolean
         get() = p.getBoolean("alarm_on", true)
         set(v) { p.edit().putBoolean("alarm_on", v).apply() }
