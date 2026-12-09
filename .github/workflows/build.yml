@@ -3,6 +3,7 @@ name: Build APK
 on:
   push:
     branches: [main]
+  pull_request: {}
   workflow_dispatch: {}
 
 permissions:
@@ -38,6 +39,7 @@ jobs:
       # 폰에서 바로 받을 수 있게 Releases에 최신 APK 올리기
       # TesterLauncher.apk = 기본판(그룹 공유용), TesterLauncher-full.apk = 전체판(녹화·재생)
       - uses: softprops/action-gh-release@v2
+        if: github.event_name != 'pull_request'
         with:
           tag_name: latest
           name: 최신 APK

@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1d2430;--sub:#6b7380;--line:#e3e6ea;--ok:#1e8e3e;--okbg:#e6f4ea;--miss:#c5221f;--missbg:#fce8e6;--today:#1a73e8;--done:#7c4dff;}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;background:var(--bg);color:var(--ink)}
+  header{padding:18px 20px 6px;display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:8px}
+  h1{font-size:20px;margin:0}
+  .meta{color:var(--sub);font-size:13px}
+  button,select{border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 12px;font-size:14px;cursor:pointer;color:var(--ink)}
+  select{max-width:100%}
+  .bar-row{padding:6px 20px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;padding:10px 20px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+  .card .k{font-size:12px;color:var(--sub)}
+  .card .v{font-size:26px;font-weight:700;margin-top:4px}
+  .card .v small{font-size:14px;color:var(--sub);font-weight:500}
+  .bar{height:6px;background:var(--line);border-radius:3px;margin-top:8px;overflow:hidden}
+  .bar i{display:block;height:100%;background:var(--ok)}
+  section{padding:10px 20px}
+  h2{font-size:15px;margin:8px 0}
+  .wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+  th{background:#fafbfc;color:var(--sub);font-weight:600}
+  td.d,th.d{text-align:center;min-width:38px;padding:6px 2px}
+  .sticky{position:sticky;left:0;background:var(--card);z-index:1}
+  th.sticky{background:#fafbfc;z-index:2}
+  .c{display:inline-block;width:26px;height:26px;line-height:26px;border-radius:6px;font-weight:700}
+  .ok{background:var(--okbg);color:var(--ok)}
+  .miss{background:var(--missbg);color:var(--miss)}
+  .today{border:2px dashed var(--today);line-height:22px}
+  .future{color:#c2c7cf}
+  th.now{color:var(--today)}
+  .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600}
+  .p-ok{background:var(--okbg);color:var(--ok)}
+  .p-miss{background:var(--missbg);color:var(--miss)}
+  .p-done{background:#efe9ff;color:var(--done)}
+  .p-none{background:#f1f3f4;color:var(--sub)}
+  tr.none td{color:#9aa0a6}
+  .sub{color:var(--sub);font-size:12px}
+  .empty{padding:28px;text-align:center;color:var(--sub);line-height:1.6}
+  .err{margin:20px;padding:14px;background:var(--missbg);color:var(--miss);border-radius:10px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>테스터 출석 대시보드</h1>
+    <div class="meta" id="meta">불러오는 중…</div>
+  </div>
+  <button onclick="load()">새로고침</button>
+</header>
+<div class="bar-row">
+  <label class="sub" for="app">앱</label>
+  <select id="app" onchange="selected=this.value;load()"></select>
+</div>
+<div class="cards" id="cards"></div>
+<section>
+  <h2 id="gridTitle">14일 출석표</h2>
+  <div class="wrap" id="grid"></div>
+  <div class="sub" style="margin-top:6px">✓ 그날 이 앱을 열었음 · ✗ 안 열었음 · 점선 = 오늘(아직) · 회색 줄 = 그룹원이지만 이 앱을 한 번도 안 연 사람. 시작일은 구글 시트 '앱' 탭에서 바꿀 수 있어요.</div>
+</section>
+<section>
+  <h2>오늘 현황 (그룹원 × 앱)</h2>
+  <div class="wrap" id="matrix"></div>
+</section>
+<section>
+  <h2>최근 실행 기록</h2>
+  <div class="wrap" id="recent"></div>
+</section>
+<div id="error"></div>
+
+<script>
+const ADMIN_KEY = <?!= JSON.stringify(adminKey) ?>;
+let selected = new URLSearchParams(location.search).get('app') || null;
+
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+
+function load(){
+  document.getElementById('error').innerHTML='';
+  google.script.run
+    .withSuccessHandler(render)
+    .withFailureHandler(e=>{document.getElementById('error').innerHTML='<div class="err">불러오기 실패: '+esc(e.message||e)+'</div>';})
+    .getDashboardData(ADMIN_KEY, selected);
+}
+
+function card(k,v,total,pct){
+  return '<div class="card"><div class="k">'+k+'</div><div class="v">'+v+(total!=null?' <small>/ '+total+'</small>':'')+'</div>'+
+    (pct!=null?'<div class="bar"><i style="width:'+Math.max(0,Math.min(100,pct))+'%"></i></div>':'')+'</div>';
+}
+
+function render(d){
+  document.getElementById('meta').textContent='오늘 '+d.today+' · 그룹원 '+d.people+'명 · 갱신 '+new Date().toLocaleTimeString('ko-KR');
+  selected = d.selected;
+  document.getElementById('app').innerHTML = d.apps.length
+    ? d.apps.map(a=>'<option value="'+esc(a.pkg)+'"'+(a.pkg===d.selected?' selected':'')+'>'+esc(a.name)+'</option>').join('')
+    : '<option>아직 기록된 앱 없음</option>';
+
+  const v = d.appView;
+  if(!v){
+    document.getElementById('cards').innerHTML='';
+    document.getElementById('grid').innerHTML='<div class="empty">아직 기록이 없어요.<br>그룹원이 실행기에서 \'출석 보고\'를 켜고 테스트 앱을 열면 여기에 자동으로 나타나요.</div>';
+  } else {
+    const dayLabel = v.todayIdx<0 ? '시작 전' : (v.todayIdx>=v.targetDays ? '종료' : 'D'+(v.todayIdx+1));
+    document.getElementById('cards').innerHTML =
+      card('진행', dayLabel, v.targetDays+'일', v.elapsed/v.targetDays*100) +
+      card('이 앱을 연 사람', v.participants, v.targetTesters+'명', v.participants/v.targetTesters*100) +
+      card('오늘 연 사람', v.todayCount, v.participants+'명', v.participants?v.todayCount/v.participants*100:0) +
+      card('누락 없는 사람', v.perfect, v.participants+'명', null) +
+      card('14일 완주', v.completed, v.targetTesters+'명', v.completed/v.targetTesters*100);
+    document.getElementById('gridTitle').textContent = '14일 출석표 — '+v.name+' (시작 '+v.start+')';
+
+    let h='<table><tr><th class="sticky">그룹원</th><th>상태</th><th>출석</th>';
+    v.days.forEach((x,i)=>{h+='<th class="d'+(i===v.todayIdx?' now':'')+'">D'+(i+1)+'<br><span class="sub">'+x+'</span></th>';});
+    h+='<th>기기</th><th>안드로이드</th><th>이 앱 마지막 실행</th></tr>';
+    v.rows.forEach(r=>{
+      const cls = !r.joined?'p-none':r.status==='완주'?'p-done':(r.missed?'p-miss':'p-ok');
+      h+='<tr'+(r.joined?'':' class="none"')+'><td class="sticky"><b>'+esc(r.name)+'</b></td>'+
+         '<td><span class="pill '+cls+'">'+esc(r.status)+'</span></td><td>'+r.attended+'일</td>';
+      r.grid.forEach(g=>{
+        h+='<td class="d">'+(g==='ok'?'<span class="c ok">✓</span>':g==='miss'?'<span class="c miss">✗</span>':g==='today'?'<span class="c today"></span>':'<span class="future">·</span>')+'</td>';
+      });
+      h+='<td>'+esc(r.model||'-')+'</td><td>'+esc(r.os||'-')+'</td><td>'+esc(r.last)+'</td></tr>';
+    });
+    document.getElementById('grid').innerHTML=h+'</table>';
+  }
+
+  if(!d.matrix.length || !d.apps.length){
+    document.getElementById('matrix').innerHTML='<div class="empty">기록 없음</div>';
+  } else {
+    let h='<table><tr><th class="sticky">그룹원</th><th>오늘</th>';
+    d.apps.forEach(a=>{h+='<th class="d" title="'+esc(a.pkg)+'">'+esc(a.name.length>8?a.name.slice(0,8)+'…':a.name)+'</th>';});
+    h+='</tr>';
+    d.matrix.forEach(m=>{
+      h+='<tr><td class="sticky"><b>'+esc(m.name)+'</b></td><td>'+m.count+' / '+d.apps.length+'</td>';
+      m.cells.forEach(c=>{h+='<td class="d">'+(c?'<span class="c ok">✓</span>':'<span class="future">·</span>')+'</td>';});
+      h+='</tr>';
+    });
+    document.getElementById('matrix').innerHTML=h+'</table>';
+  }
+
+  if(!d.recent.length){
+    document.getElementById('recent').innerHTML='<div class="empty">기록 없음</div>';
+  } else {
+    let h='<table><tr><th>실행 시각</th><th>그룹원</th><th>연 앱</th><th>기기</th></tr>';
+    d.recent.forEach(l=>{h+='<tr><td>'+esc(l.at)+'</td><td>'+esc(l.name)+'</td><td>'+esc(l.app)+'</td><td>'+esc(l.model)+'</td></tr>';});
+    document.getElementById('recent').innerHTML=h+'</table>';
+  }
+}
+
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

@@ -148,7 +148,10 @@ class LauncherService : Service() {
             try {
                 startActivity(launch)
                 launchedAt = SystemClock.uptimeMillis()
-                if (!preview) store.markRun(pkg)
+                if (!preview) {
+                    store.markRun(pkg)
+                    Reporter.report(this, store, pkg, appName(pkg))
+                }
                 opened++
             } catch (_: Exception) {
                 continue

@@ -133,6 +133,29 @@ class Store(ctx: Context) {
         get() = p.getBoolean("tips_hidden", false)
         set(v) { p.edit().putBoolean("tips_hidden", v).apply() }
 
+    // ---------- 출석 보고 ----------
+
+    /** 출석 보고 켜짐 여부 */
+    var reportOn: Boolean
+        get() = p.getBoolean("report_on", false)
+        set(v) { p.edit().putBoolean("report_on", v).apply() }
+
+    /** 그룹 서버 주소 (구글 Apps Script 웹 앱 URL) */
+    var reportUrl: String
+        get() = p.getString("report_url", "") ?: ""
+        set(v) { p.edit().putString("report_url", v.trim()).apply() }
+
+    /** 그룹에서 쓰는 이름(닉네임) */
+    var reportName: String
+        get() = p.getString("report_name", "") ?: ""
+        set(v) { p.edit().putString("report_name", v.trim()).apply() }
+
+    /** 이 기기의 무작위 ID (처음 쓸 때 한 번 만들어 둠) */
+    val deviceId: String
+        get() = p.getString("device_id", null) ?: java.util.UUID.randomUUID().toString().also {
+            p.edit().putString("device_id", it).apply()
+        }
+
     var alarmEnabled: Boolean
         get() = p.getBoolean("alarm_on", true)
         set(v) { p.edit().putBoolean("alarm_on", v).apply() }
