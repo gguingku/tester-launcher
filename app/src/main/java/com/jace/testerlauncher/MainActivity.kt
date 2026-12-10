@@ -121,8 +121,41 @@ class MainActivity : Activity() {
         handleIntent(intent)
     }
 
+    // ---------- 설치된 앱 목록 새로고침 ----------
+    // 이 화면은 자동 실행이 끝날 때 새로 만들어지지 않고 그대로 다시 쓰이므로,
+    // 돌아올 때마다 목록을 다시 읽고, 열려 있는 동안 설치·삭제되면 바로 반영한다.
+
+    private var resumedOnce = false
+
+    private val pkgReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: Intent) {
+            loadApps()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val f = android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(pkgReceiver, f, RECEIVER_NOT_EXPORTED)
+            else registerReceiver(pkgReceiver, f)
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onStop() {
+        try { unregisterReceiver(pkgReceiver) } catch (_: Exception) {}
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
+        if (resumedOnce) loadApps() else resumedOnce = true
         refreshHeader()
         if (::adapter.isInitialized) adapter.notifyDataSetChanged()
         if (pendingRun && Settings.canDrawOverlays(this)) {
@@ -748,7 +781,8 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION")
             val ris = pm.queryIntentActivities(intent, 0)
             val items = ris
-                .filter { it.activityInfo.packageName != packageName }
+                // 이 실행기 자신(기본판·전체판 모두)은 목록에서 뺀다
+                .filter { !it.activityInfo.packageName.startsWith("com.jace.testerlauncher") }
                 .distinctBy { it.activityInfo.packageName }
                 .map {
                     val pkg = it.activityInfo.packageName
