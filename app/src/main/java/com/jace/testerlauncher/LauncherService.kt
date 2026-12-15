@@ -157,7 +157,7 @@ class LauncherService : Service() {
             try {
                 startActivity(launch)
                 launchedAt = SystemClock.uptimeMillis()
-                if (!preview) {
+                run {
                     store.markRun(pkg)
                     store.setResult(pkg, "ok")
                 }
@@ -191,7 +191,7 @@ class LauncherService : Service() {
     private val skipped = ArrayList<String>()
 
     private fun skip(pkg: String, code: String) {
-        if (!preview) store.setResult(pkg, code)
+        store.setResult(pkg, code)
         skipped.add(pkg)
     }
 

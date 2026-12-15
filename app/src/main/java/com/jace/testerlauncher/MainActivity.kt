@@ -98,7 +98,7 @@ class MainActivity : Activity() {
             setLineSpacing(0f, 1.25f)
             text = if (!BuildConfig.HAS_TAP) basicTips() else tr("• 동작을 녹화하기 전에, 최근 앱 목록에서 그 앱을 밀어서 닫아 두세요. 그래야 첫 화면부터 녹화돼요.\n\n", "• Before recording, swipe the app away from Recent apps so the recording starts from its first screen.\n\n") +
                 tr("• 앱이 이미 켜진 채로 남아 있으면 시작 화면 대신 하던 화면이 떠서, 녹화한 동작이 엉뚱한 곳을 누를 수 있어요.\n\n", "• If the app is still open in the background, it may resume where you left off instead of the start screen, and the recorded actions could tap the wrong place.\n\n") +
-                tr("• 그럴 땐 첫 동작의 간격을 조금 늘리고, 구매 버튼 근처처럼 위험한 곳은 녹화하지 마세요. 저장 뒤엔 '미리 재생'으로 꼭 확인해 보세요.", "• If that happens, make the first delay a little longer, and don't record taps near risky spots such as purchase buttons. After saving, check it with 'Preview'.")
+                tr("• 그럴 땐 첫 동작의 간격을 조금 늘리고, 구매 버튼 근처처럼 위험한 곳은 녹화하지 마세요. 저장 뒤엔 '▶ 재생'으로 꼭 확인해 보세요.", "• If that happens, make the first delay a little longer, and don't record taps near risky spots such as purchase buttons. After saving, check it with '▶ Play'.")
         })
         val never = CheckBox(this).apply {
             text = tr("더 이상 보지 않기", "Don't show again")
@@ -228,14 +228,14 @@ class MainActivity : Activity() {
         if (recPkg != null) {
             val n = i.getIntExtra(EXTRA_RECORDED_COUNT, 0)
             i.removeExtra(EXTRA_RECORDED_PKG)
-            toast(if (n > 0) tr("동작 ${n}개를 녹화했어요. '미리 재생'으로 확인해 보세요", "Recorded ${n} actions. Check them with 'Preview'") else tr("동작 없이 저장했어요", "Saved with no actions"))
+            toast(if (n > 0) tr("동작 ${n}개를 녹화했어요. '▶ 재생'으로 확인해 보세요", "Recorded ${n} actions. Check them with '▶ Play'") else tr("동작 없이 저장했어요", "Saved with no actions"))
             val item = all.firstOrNull { it.pkg == recPkg }
             if (item != null) showAppSettings(item) else pendingSettingsPkg = recPkg
         }
         val prevPkg = i.getStringExtra(EXTRA_PREVIEW_PKG)
         if (prevPkg != null) {
             i.removeExtra(EXTRA_PREVIEW_PKG)
-            toast(tr("미리 재생이 끝났어요 (실행 기록에는 안 남아요)", "Preview finished (not counted as a run)"))
+            toast(tr("끝났어요. 오늘 실행으로 기록했어요 ✓", "Done. Counted as opened today ✓"))
             val item = all.firstOrNull { it.pkg == prevPkg }
             if (item != null) showAppSettings(item) else pendingSettingsPkg = prevPkg
         }
@@ -595,7 +595,9 @@ class MainActivity : Activity() {
             openOverlaySettings()
             return
         }
-        if (TapService.instance == null) {
+        // 녹화한 동작이 있는 앱만 접근성이 필요하다. 녹화가 없으면 그냥 열기만 한다.
+        val needsTap = BuildConfig.HAS_TAP && store.tapsOn(item.pkg) && store.gestures(item.pkg).isNotEmpty()
+        if (needsTap && TapService.instance == null) {
             showTapHelp()
             return
         }
@@ -633,6 +635,18 @@ class MainActivity : Activity() {
             textSize = 13f
             setOnClickListener { onClick() }
         }
+
+        // 0) 이 앱만 따로 실행 (빠진 앱 채우기). 오늘 실행으로 기록된다.
+        body.addView(Button(this).apply {
+            text = tr("▶ 이 앱만 지금 실행", "▶ Open just this app now")
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#188038"))
+                cornerRadius = dp(8).toFloat()
+            }
+            setOnClickListener { previewPlay(item) }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(8) })
 
         // 1) 옵트인 날짜 / 며칠째
         section(tr("옵트인 날짜 (구글 14일 기준)", "Opt-in date (Google's 14 days)"))
@@ -724,7 +738,7 @@ class MainActivity : Activity() {
             actRow.addView(smallBtn(if (gs.isEmpty()) tr("● 녹화 시작", "● Start recording") else tr("● 다시 녹화", "● Record again")) { startRecording(item) },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             if (gs.isNotEmpty()) {
-                actRow.addView(smallBtn(tr("▶ 미리 재생", "▶ Preview")) { previewPlay(item) },
+                actRow.addView(smallBtn(tr("▶ 재생", "▶ Play")) { previewPlay(item) },
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             }
             body.addView(actRow)
