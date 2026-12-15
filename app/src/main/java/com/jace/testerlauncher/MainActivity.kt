@@ -52,6 +52,7 @@ class MainActivity : Activity() {
     private lateinit var permTap: Button
     private lateinit var timeBtn: Button
     private lateinit var runBtn: Button
+    private lateinit var retryBtn: Button
     private lateinit var search: EditText
     private lateinit var onlySelected: CheckBox
     private lateinit var sortBtn: Button
@@ -264,6 +265,7 @@ class MainActivity : Activity() {
                 tr("삭제된 앱은 체크를 풀어 주세요. 열 수 없는 앱은 폰 홈 화면에서 직접 한 번 열어 보세요.",
                     "Uncheck uninstalled apps. For apps that can't be opened, try opening them once from your home screen."))
             .setPositiveButton(tr("확인", "OK"), null)
+            .setNeutralButton(tr("↻ 빠진 앱만 다시 실행", "↻ Retry missed")) { _, _ -> retryMissed() }
             .show()
     }
 
@@ -273,10 +275,24 @@ class MainActivity : Activity() {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
     } catch (_: Exception) { pkg }
 
-    private fun startRun() {
+    /** 체크한 앱 중 오늘 아직 안 열린 앱 (삭제된 앱 제외) */
+    private fun missedToday(): List<String> =
+        sel.filter { store.lastRun(it) != Store.today() && Launch.isInstalled(this, it) }
+
+    /** 오늘 안 된 앱만 다시 실행 */
+    private fun retryMissed() {
+        val m = missedToday()
+        if (m.isEmpty()) {
+            toast(tr("오늘 체크한 앱은 모두 실행됐어요 ✓", "All checked apps were opened today ✓"))
+            return
+        }
+        startRun(m)
+    }
+
+    private fun startRun(only: List<String>? = null) {
         // 예전에는 바로 열 방법을 못 찾은 앱을 여기서 조용히 뺐다 → '오늘 ✓'가 안 찍힌 원인.
         // 이제는 체크한 앱을 모두 넘기고, 못 연 앱은 실행 쪽에서 이유를 기록한다.
-        val list = sel.toList()
+        val list = only ?: sel.toList()
         if (list.isEmpty()) {
             toast(tr("먼저 실행할 앱을 체크해 주세요", "Check the apps to open first"))
             return
@@ -459,6 +475,18 @@ class MainActivity : Activity() {
         root.addView(runBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply {
             topMargin = dp(8); bottomMargin = dp(8)
         })
+        retryBtn = Button(this).apply {
+            textSize = 15f
+            setTextColor(Color.parseColor("#C5221F"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FCE8E6"))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener { retryMissed() }
+        }
+        root.addView(retryBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply {
+            bottomMargin = dp(8)
+        })
 
         search = EditText(this).apply {
             hint = tr("앱 이름 검색", "Search apps")
@@ -544,6 +572,14 @@ class MainActivity : Activity() {
         } else {
             runBtn.text = tr("지금 순서대로 실행 (${sel.size}개)", "Open all now (${sel.size})")
             (runBtn.background as? GradientDrawable)?.setColor(Color.parseColor("#1A73E8"))
+        }
+        val missed = if (LauncherService.active) 0 else missedToday().size
+        val ranSome = sel.any { store.lastRun(it) == Store.today() }
+        if (missed > 0 && ranSome) {
+            retryBtn.text = tr("↻ 오늘 안 된 앱만 다시 실행 (${missed}개)", "↻ Retry apps not opened today (${missed})")
+            retryBtn.visibility = View.VISIBLE
+        } else {
+            retryBtn.visibility = View.GONE
         }
 
         val today = if (store.lastAllRun == Store.today()) tr("오늘 실행 완료 ✓", "Done today ✓") else tr("오늘 아직 실행 안 함", "Not run today")
