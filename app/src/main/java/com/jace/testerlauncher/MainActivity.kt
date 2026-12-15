@@ -215,8 +215,14 @@ class MainActivity : Activity() {
         if (i.hasExtra(EXTRA_DONE)) {
             val n = i.getIntExtra(EXTRA_DONE, 0)
             val stopped = i.getBooleanExtra(EXTRA_STOPPED, false)
+            val skippedPkgs = i.getStringArrayListExtra(EXTRA_SKIPPED) ?: arrayListOf()
             i.removeExtra(EXTRA_DONE)
-            toast(if (stopped) tr("중지했어요 (${n}개 실행됨)", "Stopped (${n} opened)") else tr("완료! 앱 ${n}개를 실행했어요", "Done! Opened ${n} apps"))
+            i.removeExtra(EXTRA_SKIPPED)
+            if (skippedPkgs.isEmpty()) {
+                toast(if (stopped) tr("중지했어요 (${n}개 실행됨)", "Stopped (${n} opened)") else tr("완료! 앱 ${n}개를 실행했어요", "Done! Opened ${n} apps"))
+            } else {
+                showSkippedDialog(n, stopped, skippedPkgs)
+            }
         }
         val recPkg = i.getStringExtra(EXTRA_RECORDED_PKG)
         if (recPkg != null) {
@@ -235,6 +241,32 @@ class MainActivity : Activity() {
         }
     }
 
+    /** 오늘 결과 코드를 사람이 읽는 말로 (ok 이면 null) */
+    private fun resultText(code: String?): String? = when (code) {
+        null, "ok" -> null
+        "nointent" -> tr("열 수 없는 앱 (실행 화면 없음)", "Can't open (no launch screen)")
+        "removed" -> tr("삭제된 앱", "Uninstalled")
+        "error" -> tr("열기 실패", "Failed to open")
+        "stopped" -> tr("정지해서 차례가 안 옴", "Not reached (stopped)")
+        else -> tr("실행 안 됨", "Not opened")
+    }
+
+    /** 실행이 끝났을 때 건너뛴 앱이 있으면 목록과 이유를 보여 준다 */
+    private fun showSkippedDialog(opened: Int, stopped: Boolean, pkgs: List<String>) {
+        val lines = pkgs.joinToString("\n") { p ->
+            "• ${labelOf(p)}: ${resultText(store.todayResult(p)) ?: tr("실행 안 됨", "Not opened")}"
+        }
+        val head = if (stopped) tr("중지했어요 (${opened}개 실행됨)", "Stopped (${opened} opened)")
+        else tr("앱 ${opened}개를 실행했어요", "Opened ${opened} apps")
+        AlertDialog.Builder(this)
+            .setTitle(tr("${pkgs.size}개는 열지 못했어요", "Couldn't open ${pkgs.size}"))
+            .setMessage(head + "\n\n" + lines + "\n\n" +
+                tr("삭제된 앱은 체크를 풀어 주세요. 열 수 없는 앱은 폰 홈 화면에서 직접 한 번 열어 보세요.",
+                    "Uncheck uninstalled apps. For apps that can't be opened, try opening them once from your home screen."))
+            .setPositiveButton(tr("확인", "OK"), null)
+            .show()
+    }
+
     // ---------- 실행 ----------
 
     private fun labelOf(pkg: String): String = all.firstOrNull { it.pkg == pkg }?.label ?: try {
@@ -242,7 +274,9 @@ class MainActivity : Activity() {
     } catch (_: Exception) { pkg }
 
     private fun startRun() {
-        val list = sel.filter { packageManager.getLaunchIntentForPackage(it) != null }
+        // 예전에는 바로 열 방법을 못 찾은 앱을 여기서 조용히 뺐다 → '오늘 ✓'가 안 찍힌 원인.
+        // 이제는 체크한 앱을 모두 넘기고, 못 연 앱은 실행 쪽에서 이유를 기록한다.
+        val list = sel.toList()
         if (list.isEmpty()) {
             toast(tr("먼저 실행할 앱을 체크해 주세요", "Check the apps to open first"))
             return
@@ -756,7 +790,7 @@ class MainActivity : Activity() {
             showTapHelp()
             return
         }
-        val launch = packageManager.getLaunchIntentForPackage(item.pkg)
+        val launch = Launch.intentFor(this, item.pkg)
         if (launch == null) {
             toast(tr("이 앱을 열 수 없어요", "Can't open this app"))
             return
@@ -893,8 +927,15 @@ class MainActivity : Activity() {
                 last == Store.today() -> parts.add(tr("실행 ${store.runDays(item.pkg)}일 · 오늘 ✓", "Opened ${store.runDays(item.pkg)} days · today ✓"))
                 else -> parts.add(tr("실행 ${store.runDays(item.pkg)}일 · 마지막 ", "Opened ${store.runDays(item.pkg)} days · last ") + last.substring(5).replace('-', '/'))
             }
+            // 오늘 열지 못한 앱은 이유를 빨간 글씨로 맨 앞에
+            val fail = if (last != Store.today()) resultText(store.todayResult(item.pkg)) else null
+            if (fail != null) parts.add(0, tr("오늘 안 됨: ", "Today: ") + fail)
             sub.text = parts.joinToString(" · ")
-            sub.setTextColor(Color.parseColor(if (last == Store.today()) "#188038" else "#5F6368"))
+            sub.setTextColor(Color.parseColor(when {
+                fail != null -> "#C5221F"
+                last == Store.today() -> "#188038"
+                else -> "#5F6368"
+            }))
 
             val checked = item.pkg in sel
             val recOn = BuildConfig.HAS_TAP && store.tapsOn(item.pkg) && store.gestures(item.pkg).isNotEmpty()
@@ -928,6 +969,7 @@ class MainActivity : Activity() {
         const val ACTION_RUN_NOW = "com.jace.testerlauncher.RUN_NOW"
         const val EXTRA_DONE = "done"
         const val EXTRA_STOPPED = "stopped"
+        const val EXTRA_SKIPPED = "skipped"
         const val EXTRA_RECORDED_PKG = "recorded_pkg"
         const val EXTRA_RECORDED_COUNT = "recorded_count"
         const val EXTRA_PREVIEW_PKG = "preview_pkg"

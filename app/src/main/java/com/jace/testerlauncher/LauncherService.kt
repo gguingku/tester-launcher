@@ -97,6 +97,7 @@ class LauncherService : Service() {
         preview = intent?.getBooleanExtra(EXTRA_PREVIEW, false) ?: false
         index = -1
         opened = 0
+        skipped.clear()
         running = true
         paused = false
         active = true
@@ -143,14 +144,26 @@ class LauncherService : Service() {
             index++
             if (index >= queue.size) { finishRun(stopped = false, bringBack = true); return }
             val pkg = queue[index]
-            val launch = packageManager.getLaunchIntentForPackage(pkg) ?: continue
+            if (!Launch.isInstalled(this, pkg)) {
+                skip(pkg, "removed")
+                continue
+            }
+            val launch = Launch.intentFor(this, pkg)
+            if (launch == null) {
+                skip(pkg, "nointent")
+                continue
+            }
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             try {
                 startActivity(launch)
                 launchedAt = SystemClock.uptimeMillis()
-                if (!preview) store.markRun(pkg)
+                if (!preview) {
+                    store.markRun(pkg)
+                    store.setResult(pkg, "ok")
+                }
                 opened++
             } catch (_: Exception) {
+                skip(pkg, "error")
                 continue
             }
             // 녹화한 동작을 같은 간격으로 재생 예약
@@ -172,6 +185,14 @@ class LauncherService : Service() {
             handler.postDelayed(tick, 1000)
             return
         }
+    }
+
+    /** 열지 못한 앱: 이유를 기록하고 끝날 때 알려 준다 */
+    private val skipped = ArrayList<String>()
+
+    private fun skip(pkg: String, code: String) {
+        if (!preview) store.setResult(pkg, code)
+        skipped.add(pkg)
     }
 
     /** 실행기 화면을 열면 잠시 멈춤 (다음 앱이 갑자기 덮지 않도록) */
@@ -242,13 +263,19 @@ class LauncherService : Service() {
         handler.removeCallbacksAndMessages(TAP_TOKEN)
         if (running) {
             if (!stopped && !preview) store.lastAllRun = Store.today()
+            // 정지해서 차례가 안 온 앱도 '오늘 안 됨'으로 표시
+            if (stopped && !preview) {
+                for (i in (index + 1) until queue.size) store.setResult(queue[i], "stopped")
+            }
             if (bringBack) {
                 // 카운트다운 창이 떠 있는 동안 이 앱 화면으로 돌아온다
                 try {
                     val back = Intent(this, MainActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     if (preview) back.putExtra(MainActivity.EXTRA_PREVIEW_PKG, queue.firstOrNull())
-                    else back.putExtra(MainActivity.EXTRA_DONE, opened).putExtra(MainActivity.EXTRA_STOPPED, stopped)
+                    else back.putExtra(MainActivity.EXTRA_DONE, opened)
+                        .putExtra(MainActivity.EXTRA_STOPPED, stopped)
+                        .putStringArrayListExtra(MainActivity.EXTRA_SKIPPED, ArrayList(skipped))
                     startActivity(back)
                 } catch (_: Exception) {
                 }

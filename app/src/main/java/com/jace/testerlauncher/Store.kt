@@ -50,6 +50,20 @@ class Store(ctx: Context) {
         e.putString("last_$pkg", t).apply()
     }
 
+    // ---------- 오늘 실행 결과 ----------
+    // ok = 열림, nointent = 열 수 없는 앱, removed = 삭제된 앱, error = 열기 실패, stopped = 정지로 차례가 안 옴
+
+    fun setResult(pkg: String, code: String) {
+        p.edit().putString("res_$pkg", today() + "|" + code).apply()
+    }
+
+    /** 오늘 기록된 결과. 오늘 기록이 없으면 null */
+    fun todayResult(pkg: String): String? {
+        val s = p.getString("res_$pkg", null) ?: return null
+        val a = s.split("|", limit = 2)
+        return if (a.size == 2 && a[0] == today()) a[1] else null
+    }
+
     fun resetDays(pkg: String) {
         p.edit().remove("first_$pkg").remove("days_$pkg").remove("last_$pkg").apply()
     }
