@@ -53,6 +53,7 @@ class MainActivity : Activity() {
     private lateinit var timeBtn: Button
     private lateinit var runBtn: Button
     private lateinit var retryBtn: Button
+    private lateinit var releaseBtn: Button
     private lateinit var search: EditText
     private lateinit var onlySelected: CheckBox
     private lateinit var sortBtn: Button
@@ -70,11 +71,12 @@ class MainActivity : Activity() {
         buildUi()
         loadApps()
         Scheduler.schedule(this)
+        ReleaseChecker.schedule(this)
         if (Build.VERSION.SDK_INT >= 33 && !notifGranted()) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
         val i = intent
-        val special = i?.action == ACTION_RUN_NOW || i?.hasExtra(EXTRA_DONE) == true || i?.hasExtra(EXTRA_RECORDED_PKG) == true || i?.hasExtra(EXTRA_PREVIEW_PKG) == true
+        val special = i?.action == ACTION_RUN_NOW || i?.action == ACTION_SHOW_RELEASED || i?.hasExtra(EXTRA_DONE) == true || i?.hasExtra(EXTRA_RECORDED_PKG) == true || i?.hasExtra(EXTRA_PREVIEW_PKG) == true
         handleIntent(intent)
         if (savedInstanceState == null && !special && !store.tipsHidden) showTips()
     }
@@ -209,6 +211,10 @@ class MainActivity : Activity() {
 
     private fun handleIntent(i: Intent?) {
         if (i == null) return
+        if (i.action == ACTION_SHOW_RELEASED) {
+            i.action = null
+            showReleasedDialog()
+        }
         if (i.action == ACTION_RUN_NOW) {
             i.action = null
             startRun()
@@ -250,6 +256,104 @@ class MainActivity : Activity() {
         "error" -> tr("열기 실패", "Failed to open")
         "stopped" -> tr("정지해서 차례가 안 옴", "Not reached (stopped)")
         else -> tr("실행 안 됨", "Not opened")
+    }
+
+    // ---------- 출시 확인 목록 ----------
+
+    private var releaseDialog: AlertDialog? = null
+    @Volatile private var releaseChecking = false
+
+    /** 출시 확인 목록: 누르면 플레이 스토어에서 그 앱 페이지가 열린다 */
+    private fun showReleasedDialog() {
+        releaseDialog?.dismiss()
+        val list = store.releasedList()
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(6), dp(22), dp(6))
+        }
+        body.addView(TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.parseColor("#5F6368"))
+            val last = store.lastReleaseCheck?.substring(5)?.replace('-', '/') ?: tr("아직 없음", "never")
+            text = tr("체크한 앱의 플레이 스토어 페이지를 로그인 없이 하루 한 번 열어 봐요. 누구나 볼 수 있게 열리면 출시된 것으로 봐요.\n마지막 확인: $last",
+                "Once a day, checked apps' Play Store pages are opened without signing in. If anyone can see the page, it counts as released.\nLast check: $last")
+            setPadding(0, 0, 0, dp(8))
+        })
+        if (list.isEmpty()) {
+            body.addView(TextView(this).apply {
+                textSize = 15f
+                text = tr("아직 출시된 앱이 없어요.", "No released apps yet.")
+                setPadding(0, dp(8), 0, dp(8))
+            })
+        } else {
+            for ((pkg, day) in list) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(6), 0, dp(6))
+                }
+                row.addView(TextView(this).apply {
+                    textSize = 15f
+                    setTextColor(Color.parseColor("#1A73E8"))
+                    text = "🚀 " + ReleaseChecker.label(this@MainActivity, pkg) +
+                        tr("\n${day.substring(5).replace('-', '/')} 확인 · 눌러서 플레이 스토어 열기",
+                            "\nFound ${day.substring(5).replace('-', '/')} · tap to open Play Store")
+                    setOnClickListener { ReleaseChecker.openStore(this@MainActivity, pkg) }
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(Button(this).apply {
+                    text = tr("빼기", "Remove")
+                    textSize = 12f
+                    setOnClickListener {
+                        store.setReleased(pkg, null)
+                        adapter.notifyDataSetChanged()
+                        refreshHeader()
+                        showReleasedDialog()
+                    }
+                })
+                body.addView(row)
+            }
+        }
+        body.addView(TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.parseColor("#5F6368"))
+            text = tr("공개 테스트로 바뀐 앱도 페이지가 열려서 출시로 보일 수 있어요. 스토어에서 '앞서 해 보기'나 '테스트 프로그램' 표시가 있는지 직접 확인해 주세요. '빼기'를 누르면 다음 확인 때 다시 검사해요.",
+                "Apps moved to open testing also show a public page. Check the store for 'Early access' or a testing program. 'Remove' re-checks the app next time.")
+            setPadding(0, dp(10), 0, 0)
+        })
+        releaseDialog = AlertDialog.Builder(this)
+            .setTitle(tr("🚀 출시 확인 목록", "🚀 Released apps"))
+            .setView(ScrollView(this).apply { addView(body) })
+            .setPositiveButton(tr("닫기", "Close"), null)
+            .setNeutralButton(tr("지금 확인", "Check now")) { _, _ -> checkReleasesNow() }
+            .show()
+    }
+
+    /** 지금 바로 출시 확인 */
+    private fun checkReleasesNow() {
+        if (releaseChecking) {
+            toast(tr("확인 중이에요. 잠시만 기다려 주세요", "Already checking. Please wait"))
+            return
+        }
+        val n = store.selected.count { store.releasedDate(it) == null }
+        if (n == 0) {
+            toast(tr("확인할 앱이 없어요 (체크한 앱이 모두 출시 확인됨)", "Nothing to check"))
+            return
+        }
+        releaseChecking = true
+        toast(tr("체크한 앱 ${n}개를 확인하고 있어요… (약 ${n}초)", "Checking ${n} apps… (about ${n}s)"))
+        Thread {
+            val found = try { ReleaseChecker.checkAll(applicationContext, notify = false) } catch (_: Exception) { emptyList() }
+            runOnUiThread {
+                releaseChecking = false
+                if (::adapter.isInitialized) adapter.notifyDataSetChanged()
+                refreshHeader()
+                if (found.isEmpty()) toast(tr("새로 출시된 앱은 없어요", "No new releases"))
+                else {
+                    toast(tr("🚀 새로 출시된 앱 ${found.size}개를 찾았어요", "🚀 Found ${found.size} new release(s)"))
+                    showReleasedDialog()
+                }
+            }
+        }.start()
     }
 
     /** 실행이 끝났을 때 건너뛴 앱이 있으면 목록과 이유를 보여 준다 */
@@ -487,6 +591,18 @@ class MainActivity : Activity() {
         root.addView(retryBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply {
             bottomMargin = dp(8)
         })
+        releaseBtn = Button(this).apply {
+            textSize = 14f
+            setTextColor(Color.parseColor("#3C4043"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#F1F3F4"))
+                cornerRadius = dp(10).toFloat()
+            }
+            setOnClickListener { showReleasedDialog() }
+        }
+        root.addView(releaseBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)).apply {
+            bottomMargin = dp(6)
+        })
 
         search = EditText(this).apply {
             hint = tr("앱 이름 검색", "Search apps")
@@ -581,6 +697,9 @@ class MainActivity : Activity() {
         } else {
             retryBtn.visibility = View.GONE
         }
+        val relCount = store.releasedList().size
+        releaseBtn.text = if (relCount > 0) tr("🚀 출시 확인 목록 (${relCount}개)", "🚀 Released apps (${relCount})")
+        else tr("🚀 출시 확인 (하루 한 번 자동 확인)", "🚀 Release check (auto, once a day)")
 
         val today = if (store.lastAllRun == Store.today()) tr("오늘 실행 완료 ✓", "Done today ✓") else tr("오늘 아직 실행 안 함", "Not run today")
         val next = if (store.alarmEnabled)
@@ -873,8 +992,15 @@ class MainActivity : Activity() {
                     val installed = try { pm.getPackageInfo(pkg, 0).firstInstallTime } catch (_: Exception) { 0L }
                     AppItem(pkg, it.loadLabel(pm).toString(), it, installed)
                 }
+            val gone = store.selected.filter { p -> items.none { it.pkg == p } && !Launch.isInstalled(this, p) }
             runOnUiThread {
                 all = items
+                if (gone.isNotEmpty()) {
+                    sel.removeAll(gone.toSet())
+                    store.selected = sel
+                    toast(tr("폰에 없는 앱 ${gone.size}개를 체크 해제했어요", "Unchecked ${gone.size} app(s) no longer installed"))
+                    refreshHeader()
+                }
                 applyFilter()
                 pendingSettingsPkg?.let { p ->
                     pendingSettingsPkg = null
@@ -980,6 +1106,9 @@ class MainActivity : Activity() {
             // 오늘 열지 못한 앱은 이유를 빨간 글씨로 맨 앞에
             val fail = if (last != Store.today()) resultText(store.todayResult(item.pkg)) else null
             if (fail != null) parts.add(0, tr("오늘 안 됨: ", "Today: ") + fail)
+            store.releasedDate(item.pkg)?.let { d ->
+                parts.add(if (fail != null) 1 else 0, tr("🚀 출시됨 ", "🚀 Released ") + d.substring(5).replace('-', '/'))
+            }
             sub.text = parts.joinToString(" · ")
             sub.setTextColor(Color.parseColor(when {
                 fail != null -> "#C5221F"
@@ -1017,6 +1146,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val ACTION_RUN_NOW = "com.jace.testerlauncher.RUN_NOW"
+        const val ACTION_SHOW_RELEASED = "com.jace.testerlauncher.SHOW_RELEASED"
         const val EXTRA_DONE = "done"
         const val EXTRA_STOPPED = "stopped"
         const val EXTRA_SKIPPED = "skipped"

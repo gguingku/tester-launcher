@@ -146,6 +146,7 @@ class LauncherService : Service() {
             val pkg = queue[index]
             if (!Launch.isInstalled(this, pkg)) {
                 skip(pkg, "removed")
+                store.selected = store.selected - pkg
                 continue
             }
             val launch = Launch.intentFor(this, pkg)

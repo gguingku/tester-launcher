@@ -15,6 +15,7 @@ class AlarmReceiver : BroadcastReceiver() {
         }
         // 다음 날 알림 다시 예약 (재부팅 후에도 유지)
         Scheduler.schedule(ctx)
+        ReleaseChecker.schedule(ctx)
     }
 
     companion object {

@@ -50,6 +50,25 @@ class Store(ctx: Context) {
         e.putString("last_$pkg", t).apply()
     }
 
+    // ---------- 출시 확인 ----------
+
+    /** 공개된 것을 처음 확인한 날 (yyyy-MM-dd). 아직이면 null */
+    fun releasedDate(pkg: String): String? = p.getString("rel_$pkg", null)
+    fun setReleased(pkg: String, d: String?) {
+        if (d == null) p.edit().remove("rel_$pkg").apply() else p.edit().putString("rel_$pkg", d).apply()
+    }
+
+    /** 출시 확인된 앱 전부: (패키지, 확인한 날), 최근 순 */
+    fun releasedList(): List<Pair<String, String>> =
+        p.all.entries
+            .filter { it.key.startsWith("rel_") && it.value is String }
+            .map { Pair(it.key.removePrefix("rel_"), it.value as String) }
+            .sortedByDescending { it.second }
+
+    var lastReleaseCheck: String?
+        get() = p.getString("relcheck_day", null)
+        set(v) { p.edit().putString("relcheck_day", v).apply() }
+
     // ---------- 오늘 실행 결과 ----------
     // ok = 열림, nointent = 열 수 없는 앱, removed = 삭제된 앱, error = 열기 실패, stopped = 정지로 차례가 안 옴
 
