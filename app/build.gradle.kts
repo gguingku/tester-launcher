@@ -11,8 +11,8 @@ android {
         applicationId = "com.jace.testerlauncher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "2.3"
+        versionCode = 15
+        versionName = "2.4"
     }
 
     buildFeatures {
@@ -52,4 +52,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+dependencies {
+    // 스크린샷 속 앱 이름 읽기 (한글+영문, 폰 안에서 처리)
+    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
 }

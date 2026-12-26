@@ -54,6 +54,18 @@ class MainActivity : Activity() {
     private lateinit var runBtn: Button
     private lateinit var retryBtn: Button
     private lateinit var releaseBtn: Button
+
+    // 삭제 모드
+    private var deleteMode = false
+    private val delSel = HashSet<String>()
+    private lateinit var deleteBar: LinearLayout
+    private lateinit var delCountText: TextView
+    private lateinit var delGoBtn: Button
+    private val uninstallQueue = ArrayList<String>()
+    private var pendingUninstall: String? = null
+    private var uninstalledCount = 0
+    /** 앱 목록을 읽기 전에 공유받은 그림 (목록을 다 읽은 뒤 처리) */
+    private var pendingImages: List<Uri>? = null
     private lateinit var search: EditText
     private lateinit var onlySelected: CheckBox
     private lateinit var sortBtn: Button
@@ -76,7 +88,7 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
         val i = intent
-        val special = i?.action == ACTION_RUN_NOW || i?.action == ACTION_SHOW_RELEASED || i?.hasExtra(EXTRA_DONE) == true || i?.hasExtra(EXTRA_RECORDED_PKG) == true || i?.hasExtra(EXTRA_PREVIEW_PKG) == true
+        val special = i?.action == Intent.ACTION_SEND || i?.action == Intent.ACTION_SEND_MULTIPLE || i?.action == ACTION_RUN_NOW || i?.action == ACTION_SHOW_RELEASED || i?.hasExtra(EXTRA_DONE) == true || i?.hasExtra(EXTRA_RECORDED_PKG) == true || i?.hasExtra(EXTRA_PREVIEW_PKG) == true
         handleIntent(intent)
         if (savedInstanceState == null && !special && !store.tipsHidden) showTips()
     }
@@ -211,6 +223,14 @@ class MainActivity : Activity() {
 
     private fun handleIntent(i: Intent?) {
         if (i == null) return
+        if (i.action == Intent.ACTION_SEND || i.action == Intent.ACTION_SEND_MULTIPLE) {
+            val uris = ArrayList<Uri>()
+            uris.addAll(sharedImages(i))
+            i.action = null
+            if (uris.isNotEmpty()) {
+                if (all.isEmpty()) pendingImages = uris else processImages(uris)
+            }
+        }
         if (i.action == ACTION_SHOW_RELEASED) {
             i.action = null
             showReleasedDialog()
@@ -634,6 +654,11 @@ class MainActivity : Activity() {
         }
         updateSortText()
         filterRow.addView(onlySelected, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        filterRow.addView(Button(this).apply {
+            text = tr("🗑 삭제", "🗑 Delete")
+            textSize = 13f
+            setOnClickListener { setDeleteMode(!deleteMode) }
+        })
         filterRow.addView(sortBtn)
         root.addView(filterRow)
         root.addView(TextView(this).apply {
@@ -645,10 +670,68 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(4))
         })
 
+        deleteBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FCE8E6"))
+                cornerRadius = dp(10).toFloat()
+            }
+            visibility = View.GONE
+        }
+        val dTop = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        delCountText = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.parseColor("#A50E0E"))
+        }
+        dTop.addView(delCountText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        dTop.addView(Button(this).apply {
+            text = tr("끝내기", "Done")
+            textSize = 12f
+            setOnClickListener { setDeleteMode(false) }
+        })
+        deleteBar.addView(dTop)
+        fun smallRow(vararg b: Pair<String, () -> Unit>) = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            for ((t, f) in b) addView(Button(this@MainActivity).apply {
+                text = t
+                textSize = 12f
+                setOnClickListener { f() }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        deleteBar.addView(smallRow(
+            tr("🖼 그림으로 선택", "🖼 Pick from image") to { pickImages() },
+            tr("선택 해제", "Clear") to { delSel.clear(); updateDeleteBar(); adapter.notifyDataSetChanged() }
+        ))
+        deleteBar.addView(smallRow(
+            tr("14일 채운 앱", "14-day done") to { selectDone14() },
+            tr("출시된 앱", "Released") to { selectReleased() }
+        ))
+        delGoBtn = Button(this).apply {
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#D93025"))
+                cornerRadius = dp(8).toFloat()
+            }
+            setOnClickListener { confirmUninstall() }
+        }
+        deleteBar.addView(delGoBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46)).apply { topMargin = dp(6) })
+        root.addView(deleteBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(6)
+        })
+
         val list = ListView(this)
         adapter = AppAdapter()
         list.adapter = adapter
-        list.setOnItemClickListener { _, _, pos, _ -> toggle(shown[pos]) }
+        list.setOnItemClickListener { _, _, pos, _ ->
+            if (deleteMode) {
+                val p = shown[pos].pkg
+                if (!delSel.remove(p)) delSel.add(p)
+                updateDeleteBar()
+                adapter.notifyDataSetChanged()
+            } else toggle(shown[pos])
+        }
         list.setOnItemLongClickListener { _, _, pos, _ -> showAppSettings(shown[pos]); true }
         root.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
@@ -696,6 +779,14 @@ class MainActivity : Activity() {
             retryBtn.visibility = View.VISIBLE
         } else {
             retryBtn.visibility = View.GONE
+        }
+        if (deleteMode) {
+            runBtn.visibility = View.GONE
+            retryBtn.visibility = View.GONE
+            releaseBtn.visibility = View.GONE
+        } else {
+            runBtn.visibility = View.VISIBLE
+            releaseBtn.visibility = View.VISIBLE
         }
         val relCount = store.releasedList().size
         releaseBtn.text = if (relCount > 0) tr("🚀 출시 확인 목록 (${relCount}개)", "🚀 Released apps (${relCount})")
@@ -970,6 +1061,179 @@ class MainActivity : Activity() {
         svc.startRecording(item.pkg, item.label)
     }
 
+    /** 공유로 받은 그림 주소들 */
+    @Suppress("DEPRECATION")
+    private fun sharedImages(i: Intent): List<Uri> {
+        val out = ArrayList<Uri>()
+        if (i.action == Intent.ACTION_SEND) {
+            i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { out.add(it) }
+        } else {
+            i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { out.addAll(it) }
+        }
+        return out
+    }
+
+    // ---------- 삭제 모드 ----------
+
+    private fun setDeleteMode(on: Boolean) {
+        deleteMode = on
+        if (!on) delSel.clear()
+        deleteBar.visibility = if (on) View.VISIBLE else View.GONE
+        updateDeleteBar()
+        refreshHeader()
+        adapter.notifyDataSetChanged()
+        if (on) toast(tr("지울 앱을 눌러서 고르세요", "Tap apps to select them for deletion"))
+    }
+
+    private fun updateDeleteBar() {
+        if (!::delCountText.isInitialized) return
+        delCountText.text = tr("🗑 삭제할 앱 ${delSel.size}개 선택됨", "🗑 ${delSel.size} selected to delete")
+        delGoBtn.text = tr("선택한 앱 삭제 (${delSel.size}개)", "Delete selected (${delSel.size})")
+    }
+
+    private fun selectDone14() {
+        val ps = all.filter { store.optinDate(it.pkg) != null && (store.dayNumber(it.pkg) ?: 0) >= 14 }.map { it.pkg }
+        if (ps.isEmpty()) { toast(tr("옵트인 14일을 채운 앱이 없어요", "No apps have reached 14 days")); return }
+        delSel.addAll(ps)
+        updateDeleteBar(); adapter.notifyDataSetChanged()
+        toast(tr("14일 채운 앱 ${ps.size}개를 골랐어요", "Selected ${ps.size} apps"))
+    }
+
+    private fun selectReleased() {
+        val ps = all.filter { store.releasedDate(it.pkg) != null }.map { it.pkg }
+        if (ps.isEmpty()) { toast(tr("출시 확인된 앱이 없어요", "No released apps")); return }
+        delSel.addAll(ps)
+        updateDeleteBar(); adapter.notifyDataSetChanged()
+        toast(tr("출시된 앱 ${ps.size}개를 골랐어요", "Selected ${ps.size} apps"))
+    }
+
+    private fun confirmUninstall() {
+        if (delSel.isEmpty()) { toast(tr("지울 앱을 먼저 골라 주세요", "Select apps first")); return }
+        val names = delSel.map { labelOf(it) }.sorted().joinToString(", ")
+        // 옵트인 날짜를 넣었는데 아직 14일이 안 된 앱은 경고
+        val young = delSel.filter { store.optinDate(it) != null && (store.dayNumber(it) ?: 0) < 14 }
+        val warn = if (young.isEmpty()) "" else tr(
+            "\n\n⚠ 아직 14일이 안 된 앱 ${young.size}개: " + young.joinToString(", ") { "${labelOf(it)}(${store.dayNumber(it)}일째)" } +
+                "\n지우면 그 개발자의 테스트에 영향이 갈 수 있어요.",
+            "\n\n⚠ ${young.size} app(s) haven't reached 14 days: " + young.joinToString(", ") { "${labelOf(it)} (day ${store.dayNumber(it)})" } +
+                "\nRemoving them may affect those developers' tests.")
+        AlertDialog.Builder(this)
+            .setTitle(tr("${delSel.size}개 앱을 삭제할까요?", "Delete ${delSel.size} apps?"))
+            .setMessage(names + warn + tr("\n\n앱마다 안드로이드 삭제 확인창이 차례로 뜨면 '확인'을 눌러 주세요.",
+                "\n\nAndroid will ask once per app. Tap OK on each."))
+            .setPositiveButton(tr("삭제 시작", "Start")) { _, _ ->
+                uninstallQueue.clear()
+                uninstallQueue.addAll(delSel.sortedBy { labelOf(it).lowercase() })
+                uninstalledCount = 0
+                nextUninstall()
+            }
+            .setNegativeButton(tr("취소", "Cancel"), null)
+            .show()
+    }
+
+    private fun nextUninstall() {
+        while (uninstallQueue.isNotEmpty()) {
+            val p = uninstallQueue.removeAt(0)
+            if (!Launch.isInstalled(this, p)) { delSel.remove(p); continue }
+            pendingUninstall = p
+            try {
+                @Suppress("DEPRECATION")
+                startActivityForResult(Intent(Intent.ACTION_DELETE, Uri.parse("package:$p")), REQ_UNINSTALL)
+                return
+            } catch (_: Exception) {
+                pendingUninstall = null
+            }
+        }
+        // 다 끝남
+        loadApps()
+        updateDeleteBar()
+        toast(tr("앱 ${uninstalledCount}개를 삭제했어요", "Deleted ${uninstalledCount} apps"))
+        if (delSel.isEmpty()) setDeleteMode(false)
+    }
+
+    // ---------- 그림으로 선택 ----------
+
+    private fun pickImages() {
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(
+                Intent(Intent.ACTION_GET_CONTENT)
+                    .setType("image/*")
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true),
+                REQ_IMAGES
+            )
+        } catch (_: Exception) {
+            toast(tr("그림을 고를 수 있는 앱이 없어요", "No app to pick images"))
+        }
+    }
+
+    @Deprecated("Activity result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        when (requestCode) {
+            REQ_UNINSTALL -> {
+                pendingUninstall?.let { p ->
+                    if (!Launch.isInstalled(this, p)) {
+                        uninstalledCount++
+                        delSel.remove(p)
+                    }
+                }
+                pendingUninstall = null
+                nextUninstall()
+            }
+            REQ_IMAGES -> {
+                if (resultCode != RESULT_OK || data == null) return
+                val uris = ArrayList<Uri>()
+                val clip = data.clipData
+                if (clip != null) for (k in 0 until clip.itemCount) uris.add(clip.getItemAt(k).uri)
+                else data.data?.let { uris.add(it) }
+                if (uris.isNotEmpty()) processImages(uris)
+            }
+        }
+    }
+
+    /** 그림 속 글자를 읽어 설치된 앱과 맞추고, 찾은 앱을 확인창으로 보여 준다 */
+    private fun processImages(uris: List<Uri>) {
+        toast(tr("그림 ${uris.size}장에서 앱 이름을 읽고 있어요…", "Reading app names from ${uris.size} image(s)…"))
+        ImageMatch.readLines(this, uris) { lines ->
+            val found = ImageMatch.match(lines, all.map { Pair(it.pkg, it.label) })
+            if (found.isEmpty()) {
+                AlertDialog.Builder(this)
+                    .setTitle(tr("찾은 앱이 없어요", "No apps found"))
+                    .setMessage(tr("그림에서 이 폰에 설치된 앱 이름을 찾지 못했어요.\n앱 이름 글자가 잘 보이게 캡처해서 다시 해 주세요.",
+                        "Couldn't find names of installed apps in the image.\nTry a screenshot where app names are clearly visible."))
+                    .setPositiveButton(tr("확인", "OK"), null)
+                    .show()
+                return@readLines
+            }
+            val names = found.map { labelOf(it) }.toTypedArray()
+            val picked = BooleanArray(found.size) { true }
+            AlertDialog.Builder(this)
+                .setTitle(tr("그림에서 ${found.size}개 앱을 찾았어요", "Found ${found.size} apps"))
+                .setMultiChoiceItems(names, picked) { _, w, c -> picked[w] = c }
+                .setPositiveButton(tr("🗑 삭제할 앱으로 선택", "🗑 Select to delete")) { _, _ ->
+                    val chosen = found.filterIndexed { k, _ -> picked[k] }
+                    if (!deleteMode) setDeleteMode(true)
+                    delSel.addAll(chosen)
+                    updateDeleteBar()
+                    adapter.notifyDataSetChanged()
+                    toast(tr("${chosen.size}개를 골랐어요. 확인 후 '선택한 앱 삭제'를 누르세요", "Selected ${chosen.size}. Review, then tap 'Delete selected'"))
+                }
+                .setNeutralButton(tr("실행 체크에 추가", "Add to checked")) { _, _ ->
+                    val chosen = found.filterIndexed { k, _ -> picked[k] }
+                    sel.addAll(chosen)
+                    store.selected = sel
+                    refreshHeader()
+                    adapter.notifyDataSetChanged()
+                    toast(tr("${chosen.size}개를 실행 체크에 추가했어요", "Added ${chosen.size} to checked apps"))
+                }
+                .setNegativeButton(tr("취소", "Cancel"), null)
+                .show()
+        }
+    }
+
     private fun toggle(item: AppItem) {
         if (!sel.remove(item.pkg)) sel.add(item.pkg)
         store.selected = sel
@@ -1002,6 +1266,12 @@ class MainActivity : Activity() {
                     refreshHeader()
                 }
                 applyFilter()
+                delSel.retainAll(items.map { it.pkg }.toSet())
+                if (deleteMode) updateDeleteBar()
+                pendingImages?.let { u ->
+                    pendingImages = null
+                    processImages(u)
+                }
                 pendingSettingsPkg?.let { p ->
                     pendingSettingsPkg = null
                     all.firstOrNull { it.pkg == p }?.let { showAppSettings(it) }
@@ -1139,13 +1409,23 @@ class MainActivity : Activity() {
             } else {
                 rec.visibility = View.GONE
             }
-            cb.isChecked = checked
+            if (deleteMode) {
+                val d = item.pkg in delSel
+                cb.isChecked = d
+                side.visibility = View.INVISIBLE
+                row.setBackgroundColor(if (d) Color.parseColor("#FCE8E6") else Color.TRANSPARENT)
+            } else {
+                cb.isChecked = checked
+                row.setBackgroundColor(Color.TRANSPARENT)
+            }
             return row
         }
     }
 
     companion object {
         const val ACTION_RUN_NOW = "com.jace.testerlauncher.RUN_NOW"
+        const val REQ_UNINSTALL = 501
+        const val REQ_IMAGES = 502
         const val ACTION_SHOW_RELEASED = "com.jace.testerlauncher.SHOW_RELEASED"
         const val EXTRA_DONE = "done"
         const val EXTRA_STOPPED = "stopped"
