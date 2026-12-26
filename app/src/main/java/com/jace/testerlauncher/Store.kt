@@ -61,9 +61,13 @@ class Store(ctx: Context) {
     /** 출시 확인된 앱 전부: (패키지, 확인한 날), 최근 순 */
     fun releasedList(): List<Pair<String, String>> =
         p.all.entries
-            .filter { it.key.startsWith("rel_") && it.value is String }
+            .filter { it.key.startsWith("rel_") && it.value is String && !isReleaseHidden(it.key.removePrefix("rel_")) }
             .map { Pair(it.key.removePrefix("rel_"), it.value as String) }
             .sortedByDescending { it.second }
+
+    /** 출시 목록에서 '빼기'한 앱: 목록에서 숨기고 다시 검사하지 않음 (출시 기록은 유지) */
+    fun isReleaseHidden(pkg: String): Boolean = p.getBoolean("relhide_$pkg", false)
+    fun hideRelease(pkg: String) { p.edit().putBoolean("relhide_$pkg", true).apply() }
 
     var lastReleaseCheck: String?
         get() = p.getString("relcheck_day", null)

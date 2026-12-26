@@ -320,24 +320,33 @@ class MainActivity : Activity() {
                             "\nFound ${day.substring(5).replace('-', '/')} · tap to open Play Store")
                     setOnClickListener { ReleaseChecker.openStore(this@MainActivity, pkg) }
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                row.addView(Button(this).apply {
+                // 오른쪽 버튼 두 개: 빼기 / 지우고 빼기
+                val btns = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                btns.addView(Button(this).apply {
                     text = tr("빼기", "Remove")
                     textSize = 12f
                     setOnClickListener {
-                        store.setReleased(pkg, null)
+                        store.hideRelease(pkg)
                         adapter.notifyDataSetChanged()
                         refreshHeader()
                         showReleasedDialog()
                     }
                 })
+                btns.addView(Button(this).apply {
+                    text = tr("지우고 빼기", "Delete app")
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#C5221F"))
+                    setOnClickListener { uninstallReleased(pkg) }
+                })
+                row.addView(btns)
                 body.addView(row)
             }
         }
         body.addView(TextView(this).apply {
             textSize = 12f
             setTextColor(Color.parseColor("#5F6368"))
-            text = tr("공개 테스트로 바뀐 앱도 페이지가 열려서 출시로 보일 수 있어요. 스토어에서 '앞서 해 보기'나 '테스트 프로그램' 표시가 있는지 직접 확인해 주세요. '빼기'를 누르면 다음 확인 때 다시 검사해요.",
-                "Apps moved to open testing also show a public page. Check the store for 'Early access' or a testing program. 'Remove' re-checks the app next time.")
+            text = tr("공개 테스트로 바뀐 앱도 페이지가 열려서 출시로 보일 수 있어요. 스토어에서 '앞서 해 보기'나 '테스트 프로그램' 표시가 있는지 직접 확인해 주세요. '빼기'는 목록에서만 빼고 앱은 그대로 둬요. '지우고 빼기'는 앱을 삭제하고 목록에서도 빼요.",
+                "Apps moved to open testing also show a public page. Check the store for 'Early access' or a testing program. 'Remove' hides it from this list and keeps the app. 'Delete app' uninstalls it and removes it from the list.")
             setPadding(0, dp(10), 0, 0)
         })
         releaseDialog = AlertDialog.Builder(this)
@@ -346,6 +355,28 @@ class MainActivity : Activity() {
             .setPositiveButton(tr("닫기", "Close"), null)
             .setNeutralButton(tr("지금 확인", "Check now")) { _, _ -> checkReleasesNow() }
             .show()
+    }
+
+    /** 출시 목록에서 '지우고 빼기': 앱 삭제(안드로이드 확인창) 후 목록에서 뺀다 */
+    private var pendingReleaseUninstall: String? = null
+
+    private fun uninstallReleased(pkg: String) {
+        if (!Launch.isInstalled(this, pkg)) {
+            // 이미 지워진 앱이면 목록에서만 뺀다
+            store.hideRelease(pkg)
+            refreshHeader()
+            showReleasedDialog()
+            return
+        }
+        releaseDialog?.dismiss()
+        pendingReleaseUninstall = pkg
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")), REQ_UNINSTALL_RELEASE)
+        } catch (_: Exception) {
+            pendingReleaseUninstall = null
+            toast(tr("삭제 화면을 열 수 없어요", "Can't open the uninstall screen"))
+        }
     }
 
     /** 지금 바로 출시 확인 */
@@ -1183,6 +1214,21 @@ class MainActivity : Activity() {
                 pendingUninstall = null
                 nextUninstall()
             }
+            REQ_UNINSTALL_RELEASE -> {
+                val p = pendingReleaseUninstall
+                pendingReleaseUninstall = null
+                if (p != null && !Launch.isInstalled(this, p)) {
+                    store.hideRelease(p)
+                    sel.remove(p)
+                    store.selected = sel
+                    toast(tr("${labelOf(p)}을(를) 삭제하고 목록에서 뺐어요", "Deleted and removed ${labelOf(p)}"))
+                    loadApps()
+                } else if (p != null) {
+                    toast(tr("삭제를 취소했어요", "Uninstall cancelled"))
+                }
+                refreshHeader()
+                showReleasedDialog()
+            }
             REQ_IMAGES -> {
                 if (resultCode != RESULT_OK || data == null) return
                 val uris = ArrayList<Uri>()
@@ -1426,6 +1472,7 @@ class MainActivity : Activity() {
         const val ACTION_RUN_NOW = "com.jace.testerlauncher.RUN_NOW"
         const val REQ_UNINSTALL = 501
         const val REQ_IMAGES = 502
+        const val REQ_UNINSTALL_RELEASE = 503
         const val ACTION_SHOW_RELEASED = "com.jace.testerlauncher.SHOW_RELEASED"
         const val EXTRA_DONE = "done"
         const val EXTRA_STOPPED = "stopped"
